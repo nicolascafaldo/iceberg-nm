@@ -712,6 +712,20 @@ bool iceberg_nm_wg_write_system_configs(
     return ok;
 }
 
+static void fill_random_bytes(uint8_t *buf, size_t len) {
+    size_t off = 0U;
+    while (off < len) {
+        ssize_t n = getrandom(buf + off, len - off, 0U);
+        if (n <= 0) {
+            for (size_t i = off; i < len; ++i) {
+                buf[i] = (uint8_t)(((uintptr_t)buf ^ (uintptr_t)getpid() ^ (i * 131U)) & 0xFFU);
+            }
+            break;
+        }
+        off += (size_t)n;
+    }
+}
+
 void iceberg_nm_wg_init_default_server(iceberg_nm_wg_tunnel_t *srv, const char *upstream_iface) {
     if (srv == nullptr) {
         return;
@@ -720,9 +734,16 @@ void iceberg_nm_wg_init_default_server(iceberg_nm_wg_tunnel_t *srv, const char *
     snprintf(srv->name, sizeof(srv->name), "iceberg-nm Home VPN Server");
     snprintf(srv->iface, sizeof(srv->iface), "wg0");
     srv->role = ICEBERG_NM_WG_ROLE_SERVER;
-    snprintf(srv->address_v4, sizeof(srv->address_v4), "10.200.45.1/24");
-    snprintf(srv->address_v6, sizeof(srv->address_v6), "fd45:7767::1/64");
-    srv->listen_port = 51820U;
+
+    uint8_t rnd[8] = {0};
+    fill_random_bytes(rnd, sizeof(rnd));
+    unsigned int oct2 = 16U + ((unsigned int)rnd[0] % 235U); /* 10.16.x.x - 10.250.x.x */
+    unsigned int oct3 = 1U + ((unsigned int)rnd[1] % 254U);  /* .1 - .254 */
+    uint16_t rand_port = (uint16_t)(12000U + ((((unsigned int)rnd[2] << 8U) | (unsigned int)rnd[3]) % 20001U));
+
+    snprintf(srv->address_v4, sizeof(srv->address_v4), "10.%u.%u.1/24", oct2, oct3);
+    snprintf(srv->address_v6, sizeof(srv->address_v6), "fd%02x:%02x%02x::1/64", (unsigned)rnd[4], (unsigned)rnd[5], (unsigned)rnd[6]);
+    srv->listen_port = rand_port;
     srv->public_endpoint[0] = '\0'; /* User-supplied public IP or DDNS:port */
     snprintf(srv->dns, sizeof(srv->dns), "1.1.1.1, 9.9.9.9");
     srv->mtu = 1420U;
@@ -763,6 +784,19 @@ bool iceberg_nm_wg_server_add_peer(
     iceberg_nm_wg_peer_t *p = &srv->peers[srv->peer_count];
     memset(p, 0, sizeof(*p));
     uint32_t host_octet = (uint32_t)(srv->peer_count + 2U);
+    unsigned int a = 10U, b = 200U, c = 45U;
+    (void)sscanf(srv->address_v4, "%u.%u.%u", &a, &b, &c);
+
+    char v6_prefix[48] = "fd45:7767::";
+    const char *sep = strstr(srv->address_v6, "::");
+    if (sep != nullptr) {
+        size_t plen = (size_t)(sep - srv->address_v6) + 2U;
+        if (plen < sizeof(v6_prefix)) {
+            memcpy(v6_prefix, srv->address_v6, plen);
+            v6_prefix[plen] = '\0';
+        }
+    }
+
     snprintf(
         p->name,
         sizeof(p->name),
@@ -771,13 +805,21 @@ bool iceberg_nm_wg_server_add_peer(
     );
     snprintf(p->public_key, sizeof(p->public_key), "%s", kp.public_key);
     snprintf(p->preshared_key, sizeof(p->preshared_key), "%s", kp.preshared_key);
-    snprintf(
-        p->allowed_ips,
-        sizeof(p->allowed_ips),
-        full_tunnel ? "10.200.45.%u/32, fd45:7767::%u/128" : "10.200.45.%u/32",
-        host_octet,
-        host_octet
-    );
+    if (full_tunnel) {
+        snprintf(
+            p->allowed_ips,
+            sizeof(p->allowed_ips),
+            "%u.%u.%u.%u/32, %s%u/128",
+            a, b, c, host_octet, v6_prefix, host_octet
+        );
+    } else {
+        snprintf(
+            p->allowed_ips,
+            sizeof(p->allowed_ips),
+            "%u.%u.%u.%u/32",
+            a, b, c, host_octet
+        );
+    }
     p->persistent_keepalive = 25U;
     p->enabled = true;
     srv->peer_count++;

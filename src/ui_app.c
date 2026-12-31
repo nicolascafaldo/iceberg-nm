@@ -838,25 +838,25 @@ void iceberg_nm_ui_render_frame(
 
             /* Row 1: Interface | VPN Subnet */
             iceberg_nm_gl_draw_text(gl, x1, cy, 0.78f, pal->text, "Interface");
-            iceberg_nm_gl_draw_text(gl, x2, cy, 0.78f, pal->text, "VPN Subnet (IPv4)");
+            iceberg_nm_gl_draw_text(gl, x2, cy, 0.78f, pal->text, "VPN Subnet (Randomized)");
             cy += 20.0f;
             (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x1, cy, col_w, 34.0f}, 101, &ui->focused_field, srv->iface, sizeof(srv->iface), "wg0", false);
-            (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x2, cy, col_w, 34.0f}, 102, &ui->focused_field, srv->address_v4, sizeof(srv->address_v4), "10.200.45.1/24", false);
+            (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x2, cy, col_w, 34.0f}, 102, &ui->focused_field, srv->address_v4, sizeof(srv->address_v4), "10.x.y.1/24", false);
             cy += 39.0f;
             iceberg_nm_gl_draw_text(gl, x1, cy, 0.68f, pal->muted, "Auto: virtual Linux device name");
-            iceberg_nm_gl_draw_text(gl, x2, cy, 0.68f, pal->muted, "Auto: private IP range for peers");
+            iceberg_nm_gl_draw_text(gl, x2, cy, 0.68f, pal->muted, "Random private /24 subnet");
             cy += 26.0f;
 
             /* Row 2: Listen Port | NAT Interface */
-            iceberg_nm_gl_draw_text(gl, x1, cy, 0.78f, pal->text, "Listen Port (UDP)");
+            iceberg_nm_gl_draw_text(gl, x1, cy, 0.78f, pal->text, "Listen Port (Randomized)");
             iceberg_nm_gl_draw_text(gl, x2, cy, 0.78f, pal->text, "Internet / NAT Interface");
             cy += 20.0f;
-            if (iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x1, cy, col_w, 34.0f}, 103, &ui->focused_field, ui->wg_port_buf, sizeof(ui->wg_port_buf), "51820", true)) {
-                srv->listen_port = parse_port_u16(ui->wg_port_buf, 51820U);
+            if (iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x1, cy, col_w, 34.0f}, 103, &ui->focused_field, ui->wg_port_buf, sizeof(ui->wg_port_buf), "12000-32000", true)) {
+                srv->listen_port = parse_port_u16(ui->wg_port_buf, srv->listen_port);
             }
             (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x2, cy, col_w, 34.0f}, 104, &ui->focused_field, srv->upstream_iface, sizeof(srv->upstream_iface), "wlp0s20u13", false);
             cy += 39.0f;
-            iceberg_nm_gl_draw_text(gl, x1, cy, 0.68f, pal->muted, "Auto: forward UDP port on router");
+            iceberg_nm_gl_draw_text(gl, x1, cy, 0.68f, pal->muted, "Non-default UDP port (forward on router)");
             iceberg_nm_gl_draw_text(gl, x2, cy, 0.68f, pal->muted, "Auto-detected active uplink");
             cy += 26.0f;
 
@@ -865,7 +865,7 @@ void iceberg_nm_ui_render_frame(
             iceberg_nm_gl_draw_text(gl, x2, cy, 0.78f, pal->text, "Client DNS");
             cy += 20.0f;
             (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x1, cy, col_w, 34.0f}, 105, &ui->focused_field,
-                srv->public_endpoint, sizeof(srv->public_endpoint), "Blank: enter IP or DDNS:51820", false);
+                srv->public_endpoint, sizeof(srv->public_endpoint), "Blank: enter IP or DDNS:port", false);
             (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x2, cy, col_w, 34.0f}, 106, &ui->focused_field,
                 srv->dns, sizeof(srv->dns), "1.1.1.1, 9.9.9.9", false);
             cy += 39.0f;
@@ -949,10 +949,10 @@ void iceberg_nm_ui_render_frame(
                 (void)iceberg_nm_wg_generate_keypair(&srv->keys, false);
                 snprintf(ui->status_toast, sizeof(ui->status_toast), "Generated fresh Curve25519 WireGuard server keypair.");
             }
-            if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1 + btn_w + 12.0f, r3y, btn_w, 36.0f}, "Reset Defaults", false)) {
+            if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1 + btn_w + 12.0f, r3y, btn_w, 36.0f}, "Randomize IP & Port", false)) {
                 iceberg_nm_wg_init_default_server(srv, detect_active_upstream(nm));
                 sync_privacy_text_buffers(ui);
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "Reset WireGuard settings to auto-detected defaults.");
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Randomized WireGuard to %s on UDP %u.", srv->address_v4, (unsigned)srv->listen_port);
             }
 
             if (ui->wg_peer_qr_tex != 0U) {

@@ -895,9 +895,8 @@ fi
     });
 
     $('#btn-wg-reset').addEventListener('click', () => {
+      applyRandomWgIdentity();
       $('#wg-iface').value = 'wg0';
-      $('#wg-subnet').value = '10.200.45.1/24';
-      $('#wg-port').value = '51820';
       $('#wg-upstream').value = state.activeUplink || 'eth0';
       $('#wg-endpoint').value = '';
       $('#wg-dns').value = '1.1.1.1, 9.9.9.9';
@@ -905,7 +904,7 @@ fi
       $('#toggle-wg-ks').checked = false;
       $('#toggle-wg-tor').checked = false;
       readWgForm();
-      setToast('Reset WireGuard server fields to auto-detected defaults.');
+      setToast(`Randomized WireGuard to ${state.wg.subnet} on UDP ${state.wg.port}.`);
     });
 
     /* Tor mode, toggle & buttons */
@@ -1060,6 +1059,38 @@ echo "Emergency restore complete."
     });
   }
 
+  function applyRandomWgIdentity() {
+    const rnd = new Uint8Array(4);
+    crypto.getRandomValues(rnd);
+    const oct2 = 16 + (rnd[0] % 235); /* 10.16.x.x - 10.250.x.x */
+    const oct3 = 1 + (rnd[1] % 254);  /* .1 - .254 */
+    const port = 12000 + (((rnd[2] << 8) | rnd[3]) % 20001); /* 12000 - 32000 */
+    state.wg.subnet = `10.${oct2}.${oct3}.1/24`;
+    state.wg.port = port;
+    $('#wg-subnet').value = state.wg.subnet;
+    $('#wg-port').value = String(state.wg.port);
+  }
+
+  async function loadExistingWgConfig() {
+    try {
+      const text = await cockpit.file(`/etc/wireguard/${state.wg.iface}.conf`, { superuser: 'try' }).read();
+      if (!text) return false;
+      const addrMatch = text.match(/^\s*Address\s*=\s*([^\s,#]+)/m);
+      const portMatch = text.match(/^\s*ListenPort\s*=\s*(\d+)/m);
+      if (addrMatch) {
+        state.wg.subnet = addrMatch[1].trim();
+        $('#wg-subnet').value = state.wg.subnet;
+      }
+      if (portMatch) {
+        state.wg.port = Number(portMatch[1]) || state.wg.port;
+        $('#wg-port').value = String(state.wg.port);
+      }
+      return Boolean(addrMatch || portMatch);
+    } catch {
+      return false;
+    }
+  }
+
   /* ---------------- Bootstrap ---------------- */
   async function init() {
     applyTheme(localStorage.getItem(THEME_KEY) || 'system');
@@ -1076,6 +1107,12 @@ echo "Emergency restore complete."
     };
     perm.addEventListener('changed', updatePerm);
     updatePerm();
+
+    const loadedExisting = await loadExistingWgConfig();
+    if (!loadedExisting) {
+      applyRandomWgIdentity();
+      setToast(`Generated random private subnet ${state.wg.subnet} and UDP port ${state.wg.port}.`);
+    }
 
     const kp = await generateWgKeypair();
     state.wg.privateKey = kp.privateKey;

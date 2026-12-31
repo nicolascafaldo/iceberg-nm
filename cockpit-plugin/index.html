@@ -193,14 +193,14 @@
                 <span class="help">Auto: virtual Linux WireGuard device name</span>
               </div>
               <div class="field">
-                <label for="wg-subnet">VPN Subnet (IPv4)</label>
-                <input type="text" id="wg-subnet" value="10.200.45.1/24" placeholder="10.200.45.1/24">
-                <span class="help">Auto: private IP range assigned to VPN peers</span>
+                <label for="wg-subnet">VPN Subnet (Randomized)</label>
+                <input type="text" id="wg-subnet" value="" placeholder="10.x.y.1/24">
+                <span class="help">Randomized private /24 subnet for VPN peers</span>
               </div>
               <div class="field">
-                <label for="wg-port">Listen Port (UDP)</label>
-                <input type="number" id="wg-port" value="51820" min="1" max="65535" placeholder="51820">
-                <span class="help">Auto: forward this UDP port on your router/firewall</span>
+                <label for="wg-port">Listen Port (Randomized UDP)</label>
+                <input type="number" id="wg-port" value="" min="1" max="65535" placeholder="12000-32000">
+                <span class="help">Non-default UDP port (forward this port on your router)</span>
               </div>
               <div class="field">
                 <label for="wg-upstream">Internet / NAT Interface</label>
@@ -209,7 +209,7 @@
               </div>
               <div class="field">
                 <label for="wg-endpoint" class="label-accent">Public Endpoint (WAN IP:port)</label>
-                <input type="text" id="wg-endpoint" value="" placeholder="Blank: enter IP or DDNS:51820">
+                <input type="text" id="wg-endpoint" value="" placeholder="Blank: enter IP or DDNS:port">
                 <span class="help">Left blank: required for phones/laptops outside your LAN</span>
               </div>
               <div class="field">
@@ -265,7 +265,7 @@
                   <button type="button" id="btn-wg-add-peer" class="btn btn-primary">Add Peer + QR</button>
                   <button type="button" id="btn-wg-write" class="btn">Write Configs</button>
                   <button type="button" id="btn-wg-rotate" class="btn">Rotate Keys</button>
-                  <button type="button" id="btn-wg-reset" class="btn">Reset Defaults</button>
+                  <button type="button" id="btn-wg-reset" class="btn">Randomize IP &amp; Port</button>
                 </div>
                 <div id="wg-peer-list" class="peer-chips"></div>
               </div>
