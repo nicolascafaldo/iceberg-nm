@@ -307,293 +307,366 @@ void iceberg_nm_ui_render_frame(
         iceberg_nm_wg_tunnel_t *srv = &ui->privacy.self_hosted_server;
         iceberg_nm_tor_ctx_t *tor = &ui->privacy.tor;
 
-        constexpr float content_h = 1090.0f;
-        float max_scroll = fmaxf(0.0f, content_h - h + 40.0f);
+        const float content_h = (ui->vpn_subtab == 0U) ? 892.0f : 730.0f;
+        float max_scroll = fmaxf(0.0f, content_h - h + 32.0f);
         if (in->scroll_delta_y != 0.0) {
             ui->vpn_scroll_y += (float)in->scroll_delta_y * 2.5f;
-            if (ui->vpn_scroll_y < 0.0f) ui->vpn_scroll_y = 0.0f;
-            if (ui->vpn_scroll_y > max_scroll) ui->vpn_scroll_y = max_scroll;
+        }
+        if (ui->vpn_scroll_y < 0.0f) ui->vpn_scroll_y = 0.0f;
+        if (ui->vpn_scroll_y > max_scroll) ui->vpn_scroll_y = max_scroll;
+
+        float y = 24.0f - ui->vpn_scroll_y;
+        const float pad = 24.0f;
+        const float inner_w = cw - pad * 2.0f;
+        const float col_gap = 22.0f;
+        const float col_w = (inner_w - col_gap) * 0.5f;
+        const iceberg_nm_color_t div_col = pal->is_dark
+            ? (iceberg_nm_color_t){0.17f, 0.20f, 0.26f, 0.9f}
+            : (iceberg_nm_color_t){0.89f, 0.91f, 0.94f, 1.0f};
+
+        /* Top Segmented Switcher: [ WireGuard VPN ]  [ Tor Network ] */
+        iceberg_nm_rect_t seg_bar = {cx, y, 316.0f, 40.0f};
+        iceberg_nm_gl_draw_rounded_rect(gl, seg_bar, 10.0f, pal->surface, pal->border, 1.0f);
+        if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){seg_bar.x + 4.0f, seg_bar.y + 4.0f, 152.0f, 32.0f}, "WireGuard VPN", ui->vpn_subtab == 0U)) {
+            ui->vpn_subtab = 0U;
+            ui->vpn_scroll_y = 0.0f;
+            ui->focused_field = 0;
+        }
+        if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){seg_bar.x + 160.0f, seg_bar.y + 4.0f, 152.0f, 32.0f}, "Tor Network", ui->vpn_subtab == 1U)) {
+            ui->vpn_subtab = 1U;
+            ui->vpn_scroll_y = 0.0f;
+            ui->focused_field = 0;
         }
 
-        float y = 20.0f - ui->vpn_scroll_y;
-        float inner_w = cw - 40.0f;
-        float col_gap = 16.0f;
-        float col_w = (inner_w - col_gap) * 0.5f;
-
-        /* Status / Help Banner */
-        iceberg_nm_rect_t banner = {cx, y, cw, 38.0f};
-        iceberg_nm_gl_draw_rounded_rect(gl, banner, 8.0f, pal->accent_soft, pal->border, 1.0f);
-        iceberg_nm_gl_draw_text(gl, banner.x + 14.0f, banner.y + 11.0f, 0.76f, pal->text, ui->status_toast);
-        y += 50.0f;
-
-        /* ---------------- Card 1: Self-Hosted WireGuard Server ---------------- */
-        iceberg_nm_rect_t wg_card = {cx, y, cw, 575.0f};
-        iceberg_nm_gl_draw_rounded_rect(gl, wg_card, 12.0f, pal->surface, pal->border, 1.0f);
-
-        float wx = wg_card.x + 20.0f;
-        float wx2 = wx + col_w + col_gap;
-        float wy = wg_card.y + 18.0f;
-
-        iceberg_nm_gl_draw_text(gl, wx, wy, 1.0f, pal->text, "WireGuard VPN Server (Pre-Configured)");
-        bool wg_on = srv->active;
-        iceberg_nm_gl_draw_text(gl, wg_card.x + wg_card.w - 134.0f, wy + 3.0f, 0.80f, wg_on ? pal->green : pal->muted, wg_on ? "Active" : "Stopped");
-        if (iceberg_nm_gl_toggle(gl, in, wg_card.x + wg_card.w - 64.0f, wy - 2.0f, &wg_on)) {
-            if (wg_on) {
-                if (iceberg_nm_wg_nm_apply_and_up(nm->bus, srv)) {
-                    snprintf(ui->status_toast, sizeof(ui->status_toast), "WireGuard server '%s' started via NetworkManager.", srv->iface);
-                } else {
-                    snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to start WireGuard (check permissions / wg-tools).");
-                }
-            } else {
-                (void)iceberg_nm_wg_nm_down(nm->bus, srv);
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "WireGuard server '%s' stopped.", srv->iface);
-            }
-        }
-        wy += 26.0f;
-        iceberg_nm_gl_draw_text(gl, wx, wy, 0.74f, pal->muted,
-            "Host a private VPN on this PC. Safe defaults are pre-filled; click any box to edit (scroll for Tor).");
-        wy += 28.0f;
-
-        /* Row 1: Interface Name | VPN Subnet */
-        iceberg_nm_gl_draw_text(gl, wx, wy, 0.78f, pal->text, "Interface Name (auto)");
-        iceberg_nm_gl_draw_text(gl, wx2, wy, 0.78f, pal->text, "VPN Subnet IPv4 (auto)");
-        wy += 18.0f;
-        (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){wx, wy, col_w, 30.0f}, 101, &ui->focused_field, srv->iface, sizeof(srv->iface), "wg0", false);
-        (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){wx2, wy, col_w, 30.0f}, 102, &ui->focused_field, srv->address_v4, sizeof(srv->address_v4), "10.200.45.1/24", false);
-        wy += 34.0f;
-        iceberg_nm_gl_draw_text(gl, wx, wy, 0.68f, pal->muted, "Virtual WireGuard device created on Linux");
-        iceberg_nm_gl_draw_text(gl, wx2, wy, 0.68f, pal->muted, "Private LAN subnet assigned to VPN peers");
-        wy += 22.0f;
-
-        /* Row 2: Listen Port | Upstream Interface */
-        iceberg_nm_gl_draw_text(gl, wx, wy, 0.78f, pal->text, "UDP Listen Port (auto)");
-        iceberg_nm_gl_draw_text(gl, wx2, wy, 0.78f, pal->text, "Internet / NAT Interface (auto-detected)");
-        wy += 18.0f;
-        if (iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){wx, wy, col_w, 30.0f}, 103, &ui->focused_field, ui->wg_port_buf, sizeof(ui->wg_port_buf), "51820", true)) {
-            srv->listen_port = parse_port_u16(ui->wg_port_buf, 51820U);
-        }
-        (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){wx2, wy, col_w, 30.0f}, 104, &ui->focused_field, srv->upstream_iface, sizeof(srv->upstream_iface), "wlp0s20u13", false);
-        wy += 34.0f;
-        iceberg_nm_gl_draw_text(gl, wx, wy, 0.68f, pal->muted, "Forward this UDP port on your router");
-        iceberg_nm_gl_draw_text(gl, wx2, wy, 0.68f, pal->muted, "Active Wi-Fi/Ethernet sharing internet to peers");
-        wy += 22.0f;
-
-        /* Row 3: Public Endpoint (blank by default) | Client DNS */
-        iceberg_nm_gl_draw_text(gl, wx, wy, 0.78f, srv->public_endpoint[0] == '\0' ? pal->accent : pal->text,
-            "Public Endpoint (required for remote peers)");
-        iceberg_nm_gl_draw_text(gl, wx2, wy, 0.78f, pal->text, "Client DNS Servers (auto)");
-        wy += 18.0f;
-        (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){wx, wy, col_w, 30.0f}, 105, &ui->focused_field,
-            srv->public_endpoint, sizeof(srv->public_endpoint), "your.public.ip:51820 (blank)", false);
-        (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){wx2, wy, col_w, 30.0f}, 106, &ui->focused_field,
-            srv->dns, sizeof(srv->dns), "1.1.1.1, 9.9.9.9", false);
-        wy += 34.0f;
-        iceberg_nm_gl_draw_text(gl, wx, wy, 0.68f, pal->muted, "Left blank: enter your WAN IP or DDNS:port");
-        iceberg_nm_gl_draw_text(gl, wx2, wy, 0.68f, pal->muted, "DNS servers pushed to connected phones/laptops");
-        wy += 26.0f;
-
-        /* Quick Toggles with clear explanations */
-        iceberg_nm_gl_draw_text(gl, wx, wy, 0.80f, pal->text, "NAT Masquerade & IP Forwarding");
-        iceberg_nm_gl_draw_text(gl, wx, wy + 17.0f, 0.68f, pal->muted, "Allows VPN peers to reach the internet through this PC");
-        bool nat_on = srv->enable_nat_masquerade;
-        if (iceberg_nm_gl_toggle(gl, in, wg_card.x + wg_card.w - 64.0f, wy + 4.0f, &nat_on)) {
-            srv->enable_nat_masquerade = nat_on;
-            srv->enable_ip_forward = nat_on;
-        }
-        wy += 40.0f;
-
-        iceberg_nm_gl_draw_text(gl, wx, wy, 0.80f, pal->text, "Firewall Kill-Switch (nftables)");
-        iceberg_nm_gl_draw_text(gl, wx, wy + 17.0f, 0.68f, pal->muted, "Blocks non-VPN traffic if tunnel drops (reset: sudo iceberg-nm-ctl flush-firewall)");
-        (void)iceberg_nm_gl_toggle(gl, in, wg_card.x + wg_card.w - 64.0f, wy + 4.0f, &srv->kill_switch);
-        wy += 40.0f;
-
-        iceberg_nm_gl_draw_text(gl, wx, wy, 0.80f, pal->text, "Route WireGuard Clients Through Tor");
-        iceberg_nm_gl_draw_text(gl, wx, wy + 17.0f, 0.68f, pal->muted, "Forwards connected VPN devices over Tor TransPort & DNSPort");
-        (void)iceberg_nm_gl_toggle(gl, in, wg_card.x + wg_card.w - 64.0f, wy + 4.0f, &srv->route_clients_via_tor);
-        wy += 44.0f;
-
-        /* Bottom section: Keys & Actions on left, QR code on right */
-        float qr_size = 132.0f;
-        float left_w = inner_w - qr_size - 24.0f;
-        float btn_w = (left_w - 10.0f) * 0.5f;
-
-        char key_info[128] = {0};
-        snprintf(key_info, sizeof(key_info), "Auto Key (Curve25519): %.28s...  |  Peers: %zu", srv->keys.public_key, srv->peer_count);
-        iceberg_nm_gl_draw_text(gl, wx, wy, 0.72f, pal->muted, key_info);
-        wy += 24.0f;
-
-        if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){wx, wy, btn_w, 34.0f}, "Add Peer + QR", true)) {
-            iceberg_nm_wg_keypair_t kp = {0};
-            char pname[48] = {0};
-            snprintf(pname, sizeof(pname), "Client %zu", srv->peer_count + 1U);
-            if (iceberg_nm_wg_server_add_peer(srv, pname, true, &kp)) {
-                char pconf[1024] = {0};
-                if (iceberg_nm_wg_export_peer_conf(srv, srv->peer_count - 1U, kp.private_key, pconf, sizeof(pconf)) > 0U) {
-                    if (ui->wg_peer_qr_tex != 0U) {
-                        glDeleteTextures(1, &ui->wg_peer_qr_tex);
-                    }
-                    ui->wg_peer_qr_tex = iceberg_nm_qr_create_raw_gl_texture(pconf, 4);
-                }
-                memset(&kp, 0, sizeof(kp));
-                snprintf(ui->status_toast, sizeof(ui->status_toast),
-                    srv->public_endpoint[0] == '\0'
-                        ? "Added %s QR (note: Public Endpoint is blank; fill it in & add peer for remote scan)."
-                        : "Added %s and refreshed WireGuard QR code.",
-                    pname);
-            }
-        }
-        if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){wx + btn_w + 10.0f, wy, btn_w, 34.0f}, "Write Fedora Configs", false)) {
-            if (iceberg_nm_wg_write_system_configs(srv, tor)) {
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "Wrote /etc/wireguard/%s.conf, nftables, and sysctl configs.", srv->iface);
-            } else {
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "Write failed (run with root/sudo or check /etc/wireguard permissions).");
-            }
-        }
-        wy += 42.0f;
-
-        if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){wx, wy, btn_w, 34.0f}, "Rotate Server Keys", false)) {
-            (void)iceberg_nm_wg_generate_keypair(&srv->keys, false);
-            snprintf(ui->status_toast, sizeof(ui->status_toast), "Generated fresh Curve25519 WireGuard server keypair.");
-        }
-        if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){wx + btn_w + 10.0f, wy, btn_w, 34.0f}, "Reset WG Defaults", false)) {
-            iceberg_nm_wg_init_default_server(srv, detect_active_upstream(nm));
-            sync_privacy_text_buffers(ui);
-            snprintf(ui->status_toast, sizeof(ui->status_toast), "Reset WireGuard server fields to auto-detected defaults.");
-        }
-
-        if (ui->wg_peer_qr_tex != 0U) {
-            float qx = wg_card.x + wg_card.w - qr_size - 24.0f;
-            float qy = wg_card.y + wg_card.h - qr_size - 32.0f;
-            iceberg_nm_gl_draw_rounded_rect(
-                gl,
-                (iceberg_nm_rect_t){qx - 6.0f, qy - 6.0f, qr_size + 12.0f, qr_size + 12.0f},
-                8.0f,
-                (iceberg_nm_color_t){1.0f, 1.0f, 1.0f, 1.0f},
-                pal->border,
-                1.0f
-            );
-            iceberg_nm_gl_draw_texture(gl, ui->wg_peer_qr_tex, (iceberg_nm_rect_t){qx, qy, qr_size, qr_size});
-            iceberg_nm_gl_draw_text(gl, qx + 6.0f, qy + qr_size + 10.0f, 0.70f, pal->muted, "Scan Peer .conf QR");
-        }
-
-        y += wg_card.h + 20.0f;
-
-        /* ---------------- Card 2: Tor Anonymity & Onion Routing ---------------- */
-        iceberg_nm_rect_t tor_card = {cx, y, cw, 425.0f};
-        iceberg_nm_gl_draw_rounded_rect(gl, tor_card, 12.0f, pal->surface, pal->border, 1.0f);
-
-        float tx = tor_card.x + 20.0f;
-        float tx2 = tx + col_w + col_gap;
-        float ty = tor_card.y + 18.0f;
-
-        iceberg_nm_gl_draw_text(gl, tx, ty, 1.0f, pal->text, "Tor Anonymity & Onion Routing (Pre-Configured)");
-        bool tor_on = tor->enabled;
-        char tor_badge[32] = {0};
-        if (tor_on) {
-            snprintf(tor_badge, sizeof(tor_badge), "Running (%u%%)", (unsigned)tor->bootstrap_percent);
-        } else {
-            snprintf(tor_badge, sizeof(tor_badge), "Stopped");
-        }
-        iceberg_nm_gl_draw_text(gl, tor_card.x + tor_card.w - 165.0f, ty + 3.0f, 0.78f, tor_on ? pal->green : pal->muted, tor_badge);
-        if (iceberg_nm_gl_toggle(gl, in, tor_card.x + tor_card.w - 64.0f, ty - 2.0f, &tor_on)) {
-            if (tor_on) {
-                if (iceberg_nm_tor_start(nm->bus, tor)) {
-                    snprintf(ui->status_toast, sizeof(ui->status_toast), "Started tor.service (SOCKS5 on 127.0.0.1:%u).", (unsigned)tor->socks_port);
-                } else {
-                    snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to start tor.service (is tor installed?).");
-                }
-            } else {
-                (void)iceberg_nm_tor_stop(nm->bus, tor);
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "Stopped tor.service.");
-            }
-        }
-        ty += 26.0f;
-        iceberg_nm_gl_draw_text(gl, tx, ty, 0.74f, pal->muted,
-            "Ports are pre-set for Fedora tor.service. Leave Exit Country & Bridges blank for automatic routing.");
-        ty += 28.0f;
-
-        /* Routing Mode selector */
-        iceberg_nm_gl_draw_text(gl, tx, ty + 6.0f, 0.80f, pal->text, "Routing Mode:");
-        if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){tx + 115.0f, ty, 130.0f, 30.0f}, "SOCKS5 Proxy", tor->mode == ICEBERG_NM_TOR_SOCKS5)) {
-            tor->mode = ICEBERG_NM_TOR_SOCKS5;
-        }
-        if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){tx + 255.0f, ty, 130.0f, 30.0f}, "Transparent", tor->mode == ICEBERG_NM_TOR_TRANSPARENT)) {
-            tor->mode = ICEBERG_NM_TOR_TRANSPARENT;
-        }
-        ty += 36.0f;
-        iceberg_nm_gl_draw_text(gl, tx, ty, 0.70f, pal->muted,
-            tor->mode == ICEBERG_NM_TOR_SOCKS5
-                ? "SOCKS5 (recommended): apps connect via socks5h://127.0.0.1:9050 without altering system routes."
-                : "Transparent: routes traffic via Tor TransPort (9040) + DNSPort (9053) using nftables.");
-        ty += 24.0f;
-
-        /* Row 1: SOCKS5 Port | DNS Port */
-        iceberg_nm_gl_draw_text(gl, tx, ty, 0.78f, pal->text, "SOCKS5 Proxy Port (auto)");
-        iceberg_nm_gl_draw_text(gl, tx2, ty, 0.78f, pal->text, "Tor DNS Port (auto)");
-        ty += 18.0f;
-        if (iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){tx, ty, col_w, 30.0f}, 201, &ui->focused_field, ui->tor_socks_buf, sizeof(ui->tor_socks_buf), "9050", true)) {
-            tor->socks_port = parse_port_u16(ui->tor_socks_buf, 9050U);
-        }
-        if (iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){tx2, ty, col_w, 30.0f}, 202, &ui->focused_field, ui->tor_dns_buf, sizeof(ui->tor_dns_buf), "9053", true)) {
-            tor->dns_port = parse_port_u16(ui->tor_dns_buf, 9053U);
-        }
-        ty += 34.0f;
-        iceberg_nm_gl_draw_text(gl, tx, ty, 0.68f, pal->muted, "Local proxy port for browsers & CLI apps");
-        iceberg_nm_gl_draw_text(gl, tx2, ty, 0.68f, pal->muted, "Local DNS resolver port inside Tor");
-        ty += 22.0f;
-
-        /* Row 2: Exit Country (optional blank) | Bridge Line (optional blank) */
-        iceberg_nm_gl_draw_text(gl, tx, ty, 0.78f, pal->text, "Exit Country (optional, blank = auto)");
-        iceberg_nm_gl_draw_text(gl, tx2, ty, 0.78f, pal->text, "Bridge Line (optional, blank = direct)");
-        ty += 18.0f;
-        (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){tx, ty, col_w, 30.0f}, 203, &ui->focused_field,
-            tor->exit_nodes, sizeof(tor->exit_nodes), "e.g. {ch},{is},{de} (auto if blank)", false);
-        if (iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){tx2, ty, col_w, 30.0f}, 204, &ui->focused_field,
-                tor->custom_bridges, sizeof(tor->custom_bridges), "obfs4 ... (direct if blank)", false)) {
-            tor->bridge_type = (tor->custom_bridges[0] != '\0') ? ICEBERG_NM_BRIDGE_OBFS4 : ICEBERG_NM_BRIDGE_NONE;
-        }
-        ty += 34.0f;
-        iceberg_nm_gl_draw_text(gl, tx, ty, 0.68f, pal->muted, "Leave blank for best automatic global exit relay");
-        iceberg_nm_gl_draw_text(gl, tx2, ty, 0.68f, pal->muted, "Paste an obfs4 bridge only if ISP blocks Tor");
-        ty += 26.0f;
-
-        /* DNS over Tor toggle */
-        iceberg_nm_gl_draw_text(gl, tx, ty, 0.80f, pal->text, "DNS over Tor (Prevent DNS Leaks)");
-        iceberg_nm_gl_draw_text(gl, tx, ty + 17.0f, 0.68f, pal->muted, "Resolves hostnames through Tor DNSPort instead of your ISP");
-        (void)iceberg_nm_gl_toggle(gl, in, tor_card.x + tor_card.w - 64.0f, ty + 4.0f, &tor->dns_over_tor);
-        ty += 44.0f;
-
-        /* Circuit summary + Action Buttons */
-        char circuit_str[224] = {0};
+        char quick_state[96] = {0};
         snprintf(
-            circuit_str, sizeof(circuit_str),
-            "Circuit #%u: Host -> %s (%s) -> %s (%s) -> %s (%s)",
-            (unsigned)tor->circuit_id,
-            tor->hops[0].nickname, tor->hops[0].country_code,
-            tor->hops[1].nickname, tor->hops[1].country_code,
-            tor->hops[2].nickname, tor->hops[2].country_code
+            quick_state, sizeof(quick_state),
+            "WG: %s   |   Tor: %s",
+            srv->active ? "Active" : "Off",
+            tor->enabled ? "Running" : "Off"
         );
-        iceberg_nm_gl_draw_text(gl, tx, ty, 0.74f, pal->muted, circuit_str);
-        ty += 24.0f;
+        float qs_w = iceberg_nm_gl_measure_text(gl, 0.78f, quick_state);
+        iceberg_nm_gl_draw_text(gl, cx + cw - qs_w - 4.0f, y + 12.0f, 0.78f, (srv->active || tor->enabled) ? pal->green : pal->muted, quick_state);
+        y += 58.0f;
 
-        float tbtn_w = (inner_w - 20.0f) / 3.0f;
-        if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){tx, ty, tbtn_w, 34.0f}, "New Circuit (NEWNYM)", true)) {
-            if (iceberg_nm_tor_newnym(tor)) {
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "Requested fresh Tor circuit via ControlPort %u.", (unsigned)tor->control_port);
-            } else {
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "NEWNYM sent (start Tor first for live circuit rotation).");
+        if (ui->vpn_subtab == 0U) {
+            /* ================ WIREGUARD CARD 1: Server Configuration ================ */
+            iceberg_nm_rect_t c1 = {cx, y, cw, 356.0f};
+            iceberg_nm_gl_draw_rounded_rect(gl, c1, 12.0f, pal->surface, pal->border, 1.0f);
+
+            float x1 = c1.x + pad;
+            float x2 = x1 + col_w + col_gap;
+            float cy = c1.y + 22.0f;
+
+            iceberg_nm_gl_draw_text(gl, x1, cy, 1.0f, pal->text, "WireGuard VPN Server");
+            bool wg_on = srv->active;
+            const char *wg_lbl = wg_on ? "Active" : "Stopped";
+            float wgl_w = iceberg_nm_gl_measure_text(gl, 0.80f, wg_lbl);
+            iceberg_nm_gl_draw_text(gl, c1.x + c1.w - pad - 56.0f - wgl_w, cy + 3.0f, 0.80f, wg_on ? pal->green : pal->muted, wg_lbl);
+            if (iceberg_nm_gl_toggle(gl, in, c1.x + c1.w - pad - 44.0f, cy - 2.0f, &wg_on)) {
+                if (wg_on) {
+                    if (iceberg_nm_wg_nm_apply_and_up(nm->bus, srv)) {
+                        snprintf(ui->status_toast, sizeof(ui->status_toast), "WireGuard server '%s' started via NetworkManager.", srv->iface);
+                    } else {
+                        snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to start WireGuard (check sudo / wireguard-tools).");
+                    }
+                } else {
+                    (void)iceberg_nm_wg_nm_down(nm->bus, srv);
+                    snprintf(ui->status_toast, sizeof(ui->status_toast), "WireGuard server '%s' stopped.", srv->iface);
+                }
             }
+            cy += 26.0f;
+            iceberg_nm_gl_draw_text(gl, x1, cy, 0.74f, pal->muted, "Safe defaults are pre-filled. Click any field to customize.");
+            cy += 26.0f;
+            iceberg_nm_gl_draw_rounded_rect(gl, (iceberg_nm_rect_t){x1, cy, inner_w, 1.0f}, 0.0f, div_col, div_col, 0.0f);
+            cy += 18.0f;
+
+            /* Row 1: Interface | VPN Subnet */
+            iceberg_nm_gl_draw_text(gl, x1, cy, 0.78f, pal->text, "Interface");
+            iceberg_nm_gl_draw_text(gl, x2, cy, 0.78f, pal->text, "VPN Subnet (IPv4)");
+            cy += 20.0f;
+            (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x1, cy, col_w, 34.0f}, 101, &ui->focused_field, srv->iface, sizeof(srv->iface), "wg0", false);
+            (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x2, cy, col_w, 34.0f}, 102, &ui->focused_field, srv->address_v4, sizeof(srv->address_v4), "10.200.45.1/24", false);
+            cy += 39.0f;
+            iceberg_nm_gl_draw_text(gl, x1, cy, 0.68f, pal->muted, "Auto: virtual Linux device name");
+            iceberg_nm_gl_draw_text(gl, x2, cy, 0.68f, pal->muted, "Auto: private IP range for peers");
+            cy += 26.0f;
+
+            /* Row 2: Listen Port | NAT Interface */
+            iceberg_nm_gl_draw_text(gl, x1, cy, 0.78f, pal->text, "Listen Port (UDP)");
+            iceberg_nm_gl_draw_text(gl, x2, cy, 0.78f, pal->text, "Internet / NAT Interface");
+            cy += 20.0f;
+            if (iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x1, cy, col_w, 34.0f}, 103, &ui->focused_field, ui->wg_port_buf, sizeof(ui->wg_port_buf), "51820", true)) {
+                srv->listen_port = parse_port_u16(ui->wg_port_buf, 51820U);
+            }
+            (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x2, cy, col_w, 34.0f}, 104, &ui->focused_field, srv->upstream_iface, sizeof(srv->upstream_iface), "wlp0s20u13", false);
+            cy += 39.0f;
+            iceberg_nm_gl_draw_text(gl, x1, cy, 0.68f, pal->muted, "Auto: forward UDP port on router");
+            iceberg_nm_gl_draw_text(gl, x2, cy, 0.68f, pal->muted, "Auto-detected active uplink");
+            cy += 26.0f;
+
+            /* Row 3: Public Endpoint (blank) | Client DNS */
+            iceberg_nm_gl_draw_text(gl, x1, cy, 0.78f, srv->public_endpoint[0] == '\0' ? pal->accent : pal->text, "Public Endpoint (WAN IP:port)");
+            iceberg_nm_gl_draw_text(gl, x2, cy, 0.78f, pal->text, "Client DNS");
+            cy += 20.0f;
+            (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x1, cy, col_w, 34.0f}, 105, &ui->focused_field,
+                srv->public_endpoint, sizeof(srv->public_endpoint), "Blank: enter IP or DDNS:51820", false);
+            (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x2, cy, col_w, 34.0f}, 106, &ui->focused_field,
+                srv->dns, sizeof(srv->dns), "1.1.1.1, 9.9.9.9", false);
+            cy += 39.0f;
+            iceberg_nm_gl_draw_text(gl, x1, cy, 0.68f, pal->muted, "Needed only for remote devices");
+            iceberg_nm_gl_draw_text(gl, x2, cy, 0.68f, pal->muted, "Auto: DNS sent to VPN peers");
+
+            y += c1.h + 20.0f;
+
+            /* ================ WIREGUARD CARD 2: Routing & Firewall ================ */
+            iceberg_nm_rect_t c2 = {cx, y, cw, 206.0f};
+            iceberg_nm_gl_draw_rounded_rect(gl, c2, 12.0f, pal->surface, pal->border, 1.0f);
+
+            float r2y = c2.y + 20.0f;
+            iceberg_nm_gl_draw_text(gl, x1, r2y, 0.92f, pal->text, "Routing & Firewall");
+            r2y += 32.0f;
+
+            iceberg_nm_gl_draw_text(gl, x1, r2y, 0.82f, pal->text, "NAT Masquerade & IP Forwarding");
+            iceberg_nm_gl_draw_text(gl, x1, r2y + 18.0f, 0.70f, pal->muted, "Share this PC's internet connection with connected VPN devices");
+            bool nat_on = srv->enable_nat_masquerade;
+            if (iceberg_nm_gl_toggle(gl, in, c2.x + c2.w - pad - 44.0f, r2y + 5.0f, &nat_on)) {
+                srv->enable_nat_masquerade = nat_on;
+                srv->enable_ip_forward = nat_on;
+            }
+            r2y += 46.0f;
+            iceberg_nm_gl_draw_rounded_rect(gl, (iceberg_nm_rect_t){x1, r2y - 6.0f, inner_w, 1.0f}, 0.0f, div_col, div_col, 0.0f);
+
+            iceberg_nm_gl_draw_text(gl, x1, r2y + 4.0f, 0.82f, pal->text, "Firewall Kill-Switch (nftables)");
+            iceberg_nm_gl_draw_text(gl, x1, r2y + 22.0f, 0.70f, pal->muted, "Block non-VPN traffic if the tunnel drops");
+            (void)iceberg_nm_gl_toggle(gl, in, c2.x + c2.w - pad - 44.0f, r2y + 9.0f, &srv->kill_switch);
+            r2y += 50.0f;
+            iceberg_nm_gl_draw_rounded_rect(gl, (iceberg_nm_rect_t){x1, r2y - 6.0f, inner_w, 1.0f}, 0.0f, div_col, div_col, 0.0f);
+
+            iceberg_nm_gl_draw_text(gl, x1, r2y + 4.0f, 0.82f, pal->text, "Route VPN Clients Through Tor");
+            iceberg_nm_gl_draw_text(gl, x1, r2y + 22.0f, 0.70f, pal->muted, "Forward WireGuard peer traffic over Tor TransPort & DNSPort");
+            (void)iceberg_nm_gl_toggle(gl, in, c2.x + c2.w - pad - 44.0f, r2y + 9.0f, &srv->route_clients_via_tor);
+
+            y += c2.h + 20.0f;
+
+            /* ================ WIREGUARD CARD 3: Peers, Keys & QR ================ */
+            iceberg_nm_rect_t c3 = {cx, y, cw, 196.0f};
+            iceberg_nm_gl_draw_rounded_rect(gl, c3, 12.0f, pal->surface, pal->border, 1.0f);
+
+            float qr_size = 132.0f;
+            float left_w = inner_w - qr_size - 32.0f;
+            float btn_w = (left_w - 12.0f) * 0.5f;
+            float r3y = c3.y + 22.0f;
+
+            iceberg_nm_gl_draw_text(gl, x1, r3y, 0.92f, pal->text, "Peers & Keys");
+            r3y += 28.0f;
+            char key_info[128] = {0};
+            snprintf(key_info, sizeof(key_info), "Server Key: %.24s...  |  Peers: %zu", srv->keys.public_key, srv->peer_count);
+            iceberg_nm_gl_draw_text(gl, x1, r3y, 0.74f, pal->muted, key_info);
+            r3y += 28.0f;
+
+            if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1, r3y, btn_w, 36.0f}, "Add Peer + QR", true)) {
+                iceberg_nm_wg_keypair_t kp = {0};
+                char pname[48] = {0};
+                snprintf(pname, sizeof(pname), "Client %zu", srv->peer_count + 1U);
+                if (iceberg_nm_wg_server_add_peer(srv, pname, true, &kp)) {
+                    char pconf[1024] = {0};
+                    if (iceberg_nm_wg_export_peer_conf(srv, srv->peer_count - 1U, kp.private_key, pconf, sizeof(pconf)) > 0U) {
+                        if (ui->wg_peer_qr_tex != 0U) {
+                            glDeleteTextures(1, &ui->wg_peer_qr_tex);
+                        }
+                        ui->wg_peer_qr_tex = iceberg_nm_qr_create_raw_gl_texture(pconf, 4);
+                    }
+                    memset(&kp, 0, sizeof(kp));
+                    snprintf(ui->status_toast, sizeof(ui->status_toast),
+                        srv->public_endpoint[0] == '\0'
+                            ? "Added %s QR (enter Public Endpoint first for remote devices)."
+                            : "Added %s and refreshed WireGuard QR code.",
+                        pname);
+                }
+            }
+            if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1 + btn_w + 12.0f, r3y, btn_w, 36.0f}, "Write Configs", false)) {
+                if (iceberg_nm_wg_write_system_configs(srv, tor)) {
+                    snprintf(ui->status_toast, sizeof(ui->status_toast), "Wrote /etc/wireguard/%s.conf, nftables, and sysctl.", srv->iface);
+                } else {
+                    snprintf(ui->status_toast, sizeof(ui->status_toast), "Write failed (needs root/sudo for /etc/wireguard).");
+                }
+            }
+            r3y += 46.0f;
+
+            if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1, r3y, btn_w, 36.0f}, "Rotate Keys", false)) {
+                (void)iceberg_nm_wg_generate_keypair(&srv->keys, false);
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Generated fresh Curve25519 WireGuard server keypair.");
+            }
+            if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1 + btn_w + 12.0f, r3y, btn_w, 36.0f}, "Reset Defaults", false)) {
+                iceberg_nm_wg_init_default_server(srv, detect_active_upstream(nm));
+                sync_privacy_text_buffers(ui);
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Reset WireGuard settings to auto-detected defaults.");
+            }
+
+            if (ui->wg_peer_qr_tex != 0U) {
+                float qx = c3.x + c3.w - pad - qr_size - 6.0f;
+                float qy = c3.y + 20.0f;
+                iceberg_nm_gl_draw_rounded_rect(
+                    gl,
+                    (iceberg_nm_rect_t){qx - 6.0f, qy - 6.0f, qr_size + 12.0f, qr_size + 12.0f},
+                    8.0f,
+                    (iceberg_nm_color_t){1.0f, 1.0f, 1.0f, 1.0f},
+                    pal->border,
+                    1.0f
+                );
+                iceberg_nm_gl_draw_texture(gl, ui->wg_peer_qr_tex, (iceberg_nm_rect_t){qx, qy, qr_size, qr_size});
+                iceberg_nm_gl_draw_text(gl, qx + 8.0f, qy + qr_size + 12.0f, 0.70f, pal->muted, "Scan Peer .conf QR");
+            }
+
+            y += c3.h + 18.0f;
+        } else {
+            /* ================ TOR CARD 1: Daemon & Routing Mode ================ */
+            iceberg_nm_rect_t t1 = {cx, y, cw, 178.0f};
+            iceberg_nm_gl_draw_rounded_rect(gl, t1, 12.0f, pal->surface, pal->border, 1.0f);
+
+            float x1 = t1.x + pad;
+            float x2 = x1 + col_w + col_gap;
+            float ty = t1.y + 22.0f;
+
+            iceberg_nm_gl_draw_text(gl, x1, ty, 1.0f, pal->text, "Tor Anonymity Network");
+            bool tor_on = tor->enabled;
+            char tor_badge[32] = {0};
+            if (tor_on) {
+                snprintf(tor_badge, sizeof(tor_badge), "Running (%u%%)", (unsigned)tor->bootstrap_percent);
+            } else {
+                snprintf(tor_badge, sizeof(tor_badge), "Stopped");
+            }
+            float tb_w = iceberg_nm_gl_measure_text(gl, 0.80f, tor_badge);
+            iceberg_nm_gl_draw_text(gl, t1.x + t1.w - pad - 56.0f - tb_w, ty + 3.0f, 0.80f, tor_on ? pal->green : pal->muted, tor_badge);
+            if (iceberg_nm_gl_toggle(gl, in, t1.x + t1.w - pad - 44.0f, ty - 2.0f, &tor_on)) {
+                if (tor_on) {
+                    if (iceberg_nm_tor_start(nm->bus, tor)) {
+                        snprintf(ui->status_toast, sizeof(ui->status_toast), "Started tor.service (SOCKS5 127.0.0.1:%u).", (unsigned)tor->socks_port);
+                    } else {
+                        snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to start tor.service (is tor installed?).");
+                    }
+                } else {
+                    (void)iceberg_nm_tor_stop(nm->bus, tor);
+                    snprintf(ui->status_toast, sizeof(ui->status_toast), "Stopped tor.service.");
+                }
+            }
+            ty += 26.0f;
+            iceberg_nm_gl_draw_text(gl, x1, ty, 0.74f, pal->muted, "Pre-configured for Fedora tor.service. Toggle on to start routing.");
+            ty += 26.0f;
+            iceberg_nm_gl_draw_rounded_rect(gl, (iceberg_nm_rect_t){x1, ty, inner_w, 1.0f}, 0.0f, div_col, div_col, 0.0f);
+            ty += 18.0f;
+
+            iceberg_nm_gl_draw_text(gl, x1, ty + 7.0f, 0.82f, pal->text, "Routing Mode");
+            if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1 + 124.0f, ty, 138.0f, 34.0f}, "SOCKS5 Proxy", tor->mode == ICEBERG_NM_TOR_SOCKS5)) {
+                tor->mode = ICEBERG_NM_TOR_SOCKS5;
+            }
+            if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1 + 274.0f, ty, 138.0f, 34.0f}, "Transparent", tor->mode == ICEBERG_NM_TOR_TRANSPARENT)) {
+                tor->mode = ICEBERG_NM_TOR_TRANSPARENT;
+            }
+            ty += 42.0f;
+            iceberg_nm_gl_draw_text(gl, x1, ty, 0.72f, pal->muted,
+                tor->mode == ICEBERG_NM_TOR_SOCKS5
+                    ? "SOCKS5 (recommended): point apps to socks5h://127.0.0.1:9050."
+                    : "Transparent: routes traffic via TransPort (9040) + DNSPort (9053).");
+
+            y += t1.h + 20.0f;
+
+            /* ================ TOR CARD 2: Ports, Exit & Bridges ================ */
+            iceberg_nm_rect_t t2 = {cx, y, cw, 298.0f};
+            iceberg_nm_gl_draw_rounded_rect(gl, t2, 12.0f, pal->surface, pal->border, 1.0f);
+
+            float t2y = t2.y + 22.0f;
+            iceberg_nm_gl_draw_text(gl, x1, t2y, 0.92f, pal->text, "Ports & Optional Overrides");
+            t2y += 32.0f;
+
+            /* Row 1: SOCKS5 Port | DNS Port */
+            iceberg_nm_gl_draw_text(gl, x1, t2y, 0.78f, pal->text, "SOCKS5 Proxy Port");
+            iceberg_nm_gl_draw_text(gl, x2, t2y, 0.78f, pal->text, "Tor DNS Port");
+            t2y += 20.0f;
+            if (iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x1, t2y, col_w, 34.0f}, 201, &ui->focused_field, ui->tor_socks_buf, sizeof(ui->tor_socks_buf), "9050", true)) {
+                tor->socks_port = parse_port_u16(ui->tor_socks_buf, 9050U);
+            }
+            if (iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x2, t2y, col_w, 34.0f}, 202, &ui->focused_field, ui->tor_dns_buf, sizeof(ui->tor_dns_buf), "9053", true)) {
+                tor->dns_port = parse_port_u16(ui->tor_dns_buf, 9053U);
+            }
+            t2y += 39.0f;
+            iceberg_nm_gl_draw_text(gl, x1, t2y, 0.68f, pal->muted, "Auto: 9050 for local apps");
+            iceberg_nm_gl_draw_text(gl, x2, t2y, 0.68f, pal->muted, "Auto: 9053 for Tor DNS");
+            t2y += 26.0f;
+
+            /* Row 2: Exit Country | Bridge Line */
+            iceberg_nm_gl_draw_text(gl, x1, t2y, 0.78f, pal->text, "Exit Country (optional)");
+            iceberg_nm_gl_draw_text(gl, x2, t2y, 0.78f, pal->text, "Bridge Line (optional)");
+            t2y += 20.0f;
+            (void)iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x1, t2y, col_w, 34.0f}, 203, &ui->focused_field,
+                tor->exit_nodes, sizeof(tor->exit_nodes), "Blank = auto (e.g. {ch},{is})", false);
+            if (iceberg_nm_gl_text_input(gl, in, (iceberg_nm_rect_t){x2, t2y, col_w, 34.0f}, 204, &ui->focused_field,
+                    tor->custom_bridges, sizeof(tor->custom_bridges), "Blank = direct (obfs4 ...)", false)) {
+                tor->bridge_type = (tor->custom_bridges[0] != '\0') ? ICEBERG_NM_BRIDGE_OBFS4 : ICEBERG_NM_BRIDGE_NONE;
+            }
+            t2y += 39.0f;
+            iceberg_nm_gl_draw_text(gl, x1, t2y, 0.68f, pal->muted, "Leave blank for best global exit");
+            iceberg_nm_gl_draw_text(gl, x2, t2y, 0.68f, pal->muted, "Only needed if ISP blocks Tor");
+            t2y += 28.0f;
+
+            iceberg_nm_gl_draw_rounded_rect(gl, (iceberg_nm_rect_t){x1, t2y, inner_w, 1.0f}, 0.0f, div_col, div_col, 0.0f);
+            t2y += 16.0f;
+
+            iceberg_nm_gl_draw_text(gl, x1, t2y, 0.82f, pal->text, "DNS over Tor (Prevent DNS Leaks)");
+            iceberg_nm_gl_draw_text(gl, x1, t2y + 18.0f, 0.70f, pal->muted, "Resolve hostnames inside Tor instead of your ISP");
+            (void)iceberg_nm_gl_toggle(gl, in, t2.x + t2.w - pad - 44.0f, t2y + 5.0f, &tor->dns_over_tor);
+
+            y += t2.h + 20.0f;
+
+            /* ================ TOR CARD 3: Active Circuit & Actions ================ */
+            iceberg_nm_rect_t t3 = {cx, y, cw, 134.0f};
+            iceberg_nm_gl_draw_rounded_rect(gl, t3, 12.0f, pal->surface, pal->border, 1.0f);
+
+            float t3y = t3.y + 20.0f;
+            iceberg_nm_gl_draw_text(gl, x1, t3y, 0.92f, pal->text, "Circuit & Controls");
+            t3y += 28.0f;
+
+            char circuit_str[224] = {0};
+            snprintf(
+                circuit_str, sizeof(circuit_str),
+                "Circuit #%u: Host -> %s (%s) -> %s (%s) -> %s (%s)",
+                (unsigned)tor->circuit_id,
+                tor->hops[0].nickname, tor->hops[0].country_code,
+                tor->hops[1].nickname, tor->hops[1].country_code,
+                tor->hops[2].nickname, tor->hops[2].country_code
+            );
+            iceberg_nm_gl_draw_text(gl, x1, t3y, 0.76f, pal->muted, circuit_str);
+            t3y += 30.0f;
+
+            float tbtn_w = (inner_w - 24.0f) / 3.0f;
+            if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1, t3y, tbtn_w, 36.0f}, "New Circuit", true)) {
+                if (iceberg_nm_tor_newnym(tor)) {
+                    snprintf(ui->status_toast, sizeof(ui->status_toast), "Requested fresh Tor circuit via ControlPort %u.", (unsigned)tor->control_port);
+                } else {
+                    snprintf(ui->status_toast, sizeof(ui->status_toast), "NEWNYM sent (start Tor first for live rotation).");
+                }
+            }
+            if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1 + tbtn_w + 12.0f, t3y, tbtn_w, 36.0f}, "Write torrc.d", false)) {
+                bool ok = iceberg_nm_tor_write_system_config(tor);
+                snprintf(ui->status_toast, sizeof(ui->status_toast),
+                    ok ? "Wrote /etc/tor/torrc.d/99-iceberg-nm.conf."
+                       : "Failed to write torrc.d (needs root/sudo).");
+            }
+            if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1 + (tbtn_w + 12.0f) * 2.0f, t3y, tbtn_w, 36.0f}, "Reset Defaults", false)) {
+                iceberg_nm_tor_init(tor);
+                sync_privacy_text_buffers(ui);
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Reset Tor settings to Fedora defaults.");
+            }
+
+            y += t3.h + 18.0f;
         }
-        if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){tx + tbtn_w + 10.0f, ty, tbtn_w, 34.0f}, "Write torrc.d", false)) {
-            bool ok = iceberg_nm_tor_write_system_config(tor);
-            snprintf(ui->status_toast, sizeof(ui->status_toast),
-                ok ? "Wrote /etc/tor/torrc.d/99-iceberg-nm.conf."
-                   : "Failed to write /etc/tor/torrc.d/99-iceberg-nm.conf (needs root/sudo).");
-        }
-        if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){tx + (tbtn_w + 10.0f) * 2.0f, ty, tbtn_w, 34.0f}, "Reset Tor Defaults", false)) {
-            iceberg_nm_tor_init(tor);
-            sync_privacy_text_buffers(ui);
-            snprintf(ui->status_toast, sizeof(ui->status_toast), "Reset Tor settings to Fedora defaults (SOCKS5 9050, DNS 9053).");
+
+        /* Compact Status Footer */
+        if (ui->status_toast[0] != '\0') {
+            iceberg_nm_rect_t toast = {cx, y, cw, 36.0f};
+            iceberg_nm_gl_draw_rounded_rect(gl, toast, 8.0f, pal->accent_soft, pal->border, 1.0f);
+            iceberg_nm_gl_draw_text(gl, toast.x + 14.0f, toast.y + 10.0f, 0.74f, pal->text, ui->status_toast);
         }
     } else if (ui->active_tab == ICEBERG_NM_TAB_DIAGNOSTICS) {
         iceberg_nm_rect_t card = {cx, 24.0f, cw, 220.0f};

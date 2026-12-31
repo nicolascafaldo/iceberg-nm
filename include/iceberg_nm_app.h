@@ -24,6 +24,7 @@ typedef struct iceberg_nm_ui_state {
     int32_t selected_wifi_idx; /* -1 = none */
     bool inspector_open;
     int32_t focused_field;     /* 0 = none */
+    uint8_t vpn_subtab;        /* 0 = WireGuard, 1 = Tor */
     float vpn_scroll_y;
 
     char wg_port_buf[16];
