@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>iceberg-nm — Fedora Server Network Manager</title>
+  <link rel="stylesheet" href="iceberg-nm.css">
+  <script src="../base1/cockpit.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <div class="brand-title">iceberg-nm</div>
+        <div class="brand-sub">Fedora Server Console</div>
+      </div>
+      <nav class="nav-list" role="tablist" aria-orientation="vertical">
+        <button type="button" class="nav-btn is-active" data-tab="overview" role="tab" aria-selected="true">Overview</button>
+        <button type="button" class="nav-btn" data-tab="wifi" role="tab" aria-selected="false">Wi-Fi</button>
+        <button type="button" class="nav-btn" data-tab="ethernet" role="tab" aria-selected="false">Ethernet</button>
+        <button type="button" class="nav-btn" data-tab="hotspot" role="tab" aria-selected="false">Mobile Hotspot</button>
+        <button type="button" class="nav-btn" data-tab="vpn" role="tab" aria-selected="false">VPN &amp; Tor</button>
+        <button type="button" class="nav-btn" data-tab="diagnostics" role="tab" aria-selected="false">Diagnostics</button>
+        <button type="button" class="nav-btn" data-tab="settings" role="tab" aria-selected="false">Settings</button>
+      </nav>
+      <div class="sidebar-footer">
+        <div id="admin-pill" class="pill pill-muted">Checking access...</div>
+        <div id="kernel-footer" class="footer-meta">Linux | Cockpit</div>
+      </div>
+    </aside>
+
+    <main class="content">
+      <div id="admin-warning" class="banner banner-warn" hidden>
+        <span>Limited access: click <strong>Turn on administrative access</strong> in Cockpit's top bar to apply WireGuard, Tor, or NetworkManager changes.</span>
+      </div>
+
+      <!-- OVERVIEW -->
+      <section id="tab-overview" class="tab-panel is-active" role="tabpanel">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Active Network Status</h2>
+              <p id="overview-summary" class="muted">Loading NetworkManager state...</p>
+            </div>
+            <button type="button" id="btn-refresh-all" class="btn">Refresh</button>
+          </div>
+          <div class="graph-box">
+            <div id="graph-legend" class="graph-legend">RX: 0.00 Mbps &nbsp;|&nbsp; TX: 0.00 Mbps &nbsp;|&nbsp; Peak: 1.0 Mbps</div>
+            <canvas id="throughput-canvas" width="760" height="160" aria-label="Live network throughput chart"></canvas>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="toggle-row">
+            <div>
+              <div class="row-title">Master Wi-Fi Radio</div>
+              <div class="row-sub">Enable or disable wireless networking via NetworkManager</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="toggle-wifi" role="switch">
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+          <hr class="divider">
+          <div class="toggle-row">
+            <div>
+              <div class="row-title">Airplane Mode (rfkill)</div>
+              <div class="row-sub">Soft-block all wireless radios on this host</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="toggle-airplane" role="switch">
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- WI-FI -->
+      <section id="tab-wifi" class="tab-panel" role="tabpanel" hidden>
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Wi-Fi Networks (nmcli)</h2>
+              <p class="muted">Available access points detected by NetworkManager</p>
+            </div>
+            <button type="button" id="btn-wifi-scan" class="btn btn-primary">Scan APs</button>
+          </div>
+          <div id="wifi-list" class="item-list">
+            <div class="empty-state">No Wi-Fi adapter or networks detected.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ETHERNET -->
+      <section id="tab-ethernet" class="tab-panel" role="tabpanel" hidden>
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Wired Ethernet Interfaces</h2>
+              <p class="muted">Live link status, IP addresses, MTU, and DHCP lease renewal</p>
+            </div>
+            <button type="button" id="btn-eth-refresh" class="btn">Refresh</button>
+          </div>
+          <div id="eth-list" class="item-list">
+            <div class="empty-state">Loading Ethernet interfaces...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- HOTSPOT -->
+      <section id="tab-hotspot" class="tab-panel" role="tabpanel" hidden>
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Mobile Hotspot (AP Mode)</h2>
+              <p class="muted">Share this server's internet over a local Wi-Fi access point</p>
+            </div>
+            <div class="head-status">
+              <span id="hotspot-badge" class="status-label">Stopped</span>
+              <label class="switch">
+                <input type="checkbox" id="toggle-hotspot" role="switch">
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+          </div>
+          <hr class="divider">
+          <div class="hotspot-layout">
+            <div class="form-grid">
+              <div class="field">
+                <label for="hs-ssid">Hotspot SSID</label>
+                <input type="text" id="hs-ssid" value="Fedora45-iceberg-nm">
+                <span class="help">Network name broadcast to nearby devices</span>
+              </div>
+              <div class="field">
+                <label for="hs-pass">Passphrase (WPA2/WPA3)</label>
+                <input type="text" id="hs-pass" value="iceberg-nm-731-AP">
+                <span class="help">Minimum 8 characters</span>
+              </div>
+              <div class="field">
+                <label for="hs-iface">Wi-Fi Interface</label>
+                <input type="text" id="hs-iface" placeholder="Auto-detected">
+                <span class="help">Wireless adapter used for AP mode</span>
+              </div>
+              <div class="field">
+                <label for="hs-band">Band</label>
+                <select id="hs-band">
+                  <option value="bg">2.4 GHz (bg)</option>
+                  <option value="a" selected>5 GHz (a)</option>
+                </select>
+                <span class="help">5 GHz is faster; 2.4 GHz has longer range</span>
+              </div>
+            </div>
+            <div class="qr-panel">
+              <div id="hotspot-qr" class="qr-frame">QR</div>
+              <div class="qr-caption">Scan to join Wi-Fi</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VPN & TOR -->
+      <section id="tab-vpn" class="tab-panel" role="tabpanel" hidden>
+        <div class="subtab-bar">
+          <div class="segmented" role="tablist">
+            <button type="button" class="seg-btn is-active" data-subtab="wg" role="tab" aria-selected="true">WireGuard VPN</button>
+            <button type="button" class="seg-btn" data-subtab="tor" role="tab" aria-selected="false">Tor Network</button>
+          </div>
+          <div id="vpn-quick-state" class="quick-state">WG: Off &nbsp;|&nbsp; Tor: Off</div>
+        </div>
+
+        <!-- WIREGUARD SUBTAB -->
+        <div id="subtab-wg" class="subtab-panel is-active">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>WireGuard VPN Server</h2>
+                <p class="muted">Safe defaults are pre-filled. Fill in Public Endpoint for remote devices.</p>
+              </div>
+              <div class="head-status">
+                <span id="wg-badge" class="status-label">Stopped</span>
+                <label class="switch">
+                  <input type="checkbox" id="toggle-wg" role="switch">
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+            <hr class="divider">
+            <div class="form-grid">
+              <div class="field">
+                <label for="wg-iface">Interface</label>
+                <input type="text" id="wg-iface" value="wg0" placeholder="wg0">
+                <span class="help">Auto: virtual Linux WireGuard device name</span>
+              </div>
+              <div class="field">
+                <label for="wg-subnet">VPN Subnet (IPv4)</label>
+                <input type="text" id="wg-subnet" value="10.200.45.1/24" placeholder="10.200.45.1/24">
+                <span class="help">Auto: private IP range assigned to VPN peers</span>
+              </div>
+              <div class="field">
+                <label for="wg-port">Listen Port (UDP)</label>
+                <input type="number" id="wg-port" value="51820" min="1" max="65535" placeholder="51820">
+                <span class="help">Auto: forward this UDP port on your router/firewall</span>
+              </div>
+              <div class="field">
+                <label for="wg-upstream">Internet / NAT Interface</label>
+                <input type="text" id="wg-upstream" placeholder="Auto-detected">
+                <span class="help">Auto-detected active uplink sharing internet</span>
+              </div>
+              <div class="field">
+                <label for="wg-endpoint" class="label-accent">Public Endpoint (WAN IP:port)</label>
+                <input type="text" id="wg-endpoint" value="" placeholder="Blank: enter IP or DDNS:51820">
+                <span class="help">Left blank: required for phones/laptops outside your LAN</span>
+              </div>
+              <div class="field">
+                <label for="wg-dns">Client DNS</label>
+                <input type="text" id="wg-dns" value="1.1.1.1, 9.9.9.9" placeholder="1.1.1.1, 9.9.9.9">
+                <span class="help">Auto: DNS servers pushed to connected VPN clients</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Routing &amp; Firewall</h3>
+            <div class="toggle-row">
+              <div>
+                <div class="row-title">NAT Masquerade &amp; IP Forwarding</div>
+                <div class="row-sub">Share this server's internet connection with connected VPN devices</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="toggle-wg-nat" role="switch" checked>
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+            <hr class="divider">
+            <div class="toggle-row">
+              <div>
+                <div class="row-title">Firewall Kill-Switch (nftables)</div>
+                <div class="row-sub">Block non-VPN egress traffic if the tunnel drops</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="toggle-wg-ks" role="switch">
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+            <hr class="divider">
+            <div class="toggle-row">
+              <div>
+                <div class="row-title">Route VPN Clients Through Tor</div>
+                <div class="row-sub">Forward WireGuard peer traffic over Tor TransPort &amp; DNSPort</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="toggle-wg-tor" role="switch">
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="peers-layout">
+              <div class="peers-main">
+                <h3>Peers &amp; Keys</h3>
+                <p id="wg-key-meta" class="muted mono">Server Key: (generating...)</p>
+                <div class="btn-grid-2">
+                  <button type="button" id="btn-wg-add-peer" class="btn btn-primary">Add Peer + QR</button>
+                  <button type="button" id="btn-wg-write" class="btn">Write Configs</button>
+                  <button type="button" id="btn-wg-rotate" class="btn">Rotate Keys</button>
+                  <button type="button" id="btn-wg-reset" class="btn">Reset Defaults</button>
+                </div>
+                <div id="wg-peer-list" class="peer-chips"></div>
+              </div>
+              <div class="qr-panel">
+                <div id="wg-qr" class="qr-frame">Add Peer</div>
+                <div class="qr-caption">Scan Peer .conf QR</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TOR SUBTAB -->
+        <div id="subtab-tor" class="subtab-panel" hidden>
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Tor Anonymity Network</h2>
+                <p class="muted">Pre-configured for Fedora tor.service with automatic SELinux handling.</p>
+              </div>
+              <div class="head-status">
+                <span id="tor-badge" class="status-label">Stopped</span>
+                <label class="switch">
+                  <input type="checkbox" id="toggle-tor" role="switch">
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+            <hr class="divider">
+            <div class="mode-row">
+              <span class="row-title">Routing Mode</span>
+              <div class="btn-group">
+                <button type="button" id="btn-tor-socks" class="btn btn-primary">SOCKS5 Proxy</button>
+                <button type="button" id="btn-tor-trans" class="btn">Transparent</button>
+              </div>
+            </div>
+            <p id="tor-mode-help" class="muted help-block">SOCKS5 (recommended): point apps to socks5h://127.0.0.1:9050 (DNS resolves through Tor natively).</p>
+          </div>
+
+          <div class="card">
+            <h3>Ports &amp; Optional Overrides</h3>
+            <div class="form-grid">
+              <div class="field">
+                <label for="tor-socks">SOCKS5 Proxy Port</label>
+                <input type="number" id="tor-socks" value="9050" min="1" max="65535" placeholder="9050">
+                <span class="help">Auto: 9050 for local apps &amp; browsers</span>
+              </div>
+              <div class="field">
+                <label for="tor-dns">Tor DNS Port (UDP)</label>
+                <input type="number" id="tor-dns" value="9053" min="1" max="65535" placeholder="9053">
+                <span class="help">Auto: 9053 (used when DNS over Tor or Transparent is on)</span>
+              </div>
+              <div class="field">
+                <label for="tor-exit">Exit Country (optional)</label>
+                <input type="text" id="tor-exit" value="" placeholder="Blank = auto (e.g. {ch},{is})">
+                <span class="help">Leave blank for best automatic global exit relay</span>
+              </div>
+              <div class="field">
+                <label for="tor-bridge">Bridge Line (optional)</label>
+                <input type="text" id="tor-bridge" value="" placeholder="Blank = direct (obfs4 ...)">
+                <span class="help">Only needed if your ISP blocks direct Tor connections</span>
+              </div>
+            </div>
+            <hr class="divider">
+            <div class="toggle-row">
+              <div>
+                <div class="row-title">Local Tor DNSPort (UDP)</div>
+                <div class="row-sub">Bind a dedicated Tor DNS listener (automatically sets SELinux tor_bind_all_unreserved_ports)</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="toggle-tor-dns" role="switch">
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Circuit &amp; Controls</h3>
+            <p id="tor-circuit" class="muted mono">tor.service status: checking...</p>
+            <div class="btn-grid-3">
+              <button type="button" id="btn-tor-newnym" class="btn btn-primary">New Circuit</button>
+              <button type="button" id="btn-tor-write" class="btn">Write torrc.d</button>
+              <button type="button" id="btn-tor-reset" class="btn">Reset Defaults</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="vpn-toast" class="banner banner-info">Defaults pre-filled. Click any field to customize.</div>
+      </section>
+
+      <!-- DIAGNOSTICS -->
+      <section id="tab-diagnostics" class="tab-panel" role="tabpanel" hidden>
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Fedora Server Diagnostics &amp; Recovery</h2>
+              <p class="muted">Live kernel, dependency, and service health check</p>
+            </div>
+            <button type="button" id="btn-diag-refresh" class="btn">Re-check</button>
+          </div>
+          <div id="diag-list" class="diag-grid"></div>
+          <hr class="divider">
+          <div class="btn-row">
+            <button type="button" id="btn-flush-nft" class="btn">Flush Kill-Switch (nftables)</button>
+            <button type="button" id="btn-emergency-restore" class="btn btn-danger">Emergency Network Restore</button>
+          </div>
+          <pre id="diag-output" class="log-box" hidden></pre>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="tab-settings" class="tab-panel" role="tabpanel" hidden>
+        <div class="card">
+          <h2>Appearance &amp; Theme</h2>
+          <p class="muted">Matches your browser / Cockpit color scheme by default, or override below.</p>
+          <div class="btn-group">
+            <button type="button" class="btn theme-btn" data-theme="system">System / Cockpit</button>
+            <button type="button" class="btn theme-btn" data-theme="light">Light</button>
+            <button type="button" class="btn theme-btn" data-theme="dark">Dark</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Managed Fedora System Paths</h3>
+          <dl class="path-list">
+            <dt>WireGuard Configs</dt><dd class="mono">/etc/wireguard/&lt;iface&gt;.conf (mode 0600)</dd>
+            <dt>Tor Drop-in</dt><dd class="mono">/etc/tor/torrc.d/99-iceberg-nm.conf</dd>
+            <dt>nftables Rules</dt><dd class="mono">/etc/nftables/iceberg-nm-wg-tor.nft</dd>
+            <dt>sysctl Forwarding</dt><dd class="mono">/etc/sysctl.d/99-iceberg-nm-forwarding.conf</dd>
+            <dt>Headless Recovery CLI</dt><dd class="mono">sudo iceberg-nm-ctl emergency-restore</dd>
+          </dl>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Native <dialog> for WireGuard Peer Config & QR -->
+  <dialog id="peer-dialog" closedby="any" aria-labelledby="peer-dialog-title">
+    <h1 id="peer-dialog-title">WireGuard Peer Configuration</h1>
+    <p class="muted">Scan the QR code in the WireGuard mobile app or copy/download the `.conf` file.</p>
+    <div class="dialog-body">
+      <div id="dialog-qr" class="qr-frame qr-frame-lg"></div>
+      <pre id="dialog-conf" class="log-box"></pre>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" id="btn-copy-peer" class="btn">Copy .conf</button>
+      <button type="button" id="btn-download-peer" class="btn btn-primary">Download .conf</button>
+      <form method="dialog">
+        <button type="submit" value="close" class="btn" autofocus>Close</button>
+      </form>
+    </div>
+  </dialog>
+
+  <script src="iceberg-nm.js"></script>
+</body>
+</html>

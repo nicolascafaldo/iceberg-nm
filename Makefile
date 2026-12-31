@@ -100,7 +100,7 @@ define CHECK_DEPS_CMD
 	}
 endef
 
-.PHONY: all check-deps install uninstall clean distclean run rpm
+.PHONY: all check-deps install uninstall install-cockpit uninstall-cockpit clean distclean run rpm
 
 all: $(TARGET)
 
@@ -201,6 +201,29 @@ uninstall:
 	@echo "  $(DESTDIR)$(SYSCONFDIR)/nftables/iceberg-nm-wg-tor.nft"
 	@echo "  $(DESTDIR)$(SYSCONFDIR)/sysctl.d/99-iceberg-nm-forwarding.conf"
 
+COCKPIT_DIR     ?= /usr/share/cockpit/iceberg_nm
+
+install-cockpit:
+	$(INSTALL) -dm755 "$(DESTDIR)$(COCKPIT_DIR)"
+	$(INSTALL) -Dm644 "cockpit-plugin/manifest.json" "$(DESTDIR)$(COCKPIT_DIR)/manifest.json"
+	$(INSTALL) -Dm644 "cockpit-plugin/index.html" "$(DESTDIR)$(COCKPIT_DIR)/index.html"
+	$(INSTALL) -Dm644 "cockpit-plugin/iceberg-nm.css" "$(DESTDIR)$(COCKPIT_DIR)/iceberg-nm.css"
+	$(INSTALL) -Dm644 "cockpit-plugin/iceberg-nm.js" "$(DESTDIR)$(COCKPIT_DIR)/iceberg-nm.js"
+	$(INSTALL) -Dm755 "scripts/iceberg-nm-ctl" "$(DESTDIR)$(BINDIR)/iceberg-nm-ctl"
+	@echo ""
+	@echo "========================================================================="
+	@echo " iceberg-nm Cockpit Plugin Installed Successfully (Fedora Server)"
+	@echo "========================================================================="
+	@echo "   Plugin Path  : $(DESTDIR)$(COCKPIT_DIR)"
+	@echo "   Recovery CLI : $(DESTDIR)$(BINDIR)/iceberg-nm-ctl"
+	@echo "   Open Cockpit : https://<server-ip>:9090 -> iceberg-nm"
+	@echo "========================================================================="
+	@echo ""
+
+uninstall-cockpit:
+	rm -rf "$(DESTDIR)$(COCKPIT_DIR)"
+	@echo "Uninstalled iceberg-nm Cockpit plugin from $(DESTDIR)$(COCKPIT_DIR)."
+
 run: all
 	./$(TARGET)
 
@@ -212,7 +235,7 @@ distclean: clean
 rpm:
 	mkdir -p ~/rpmbuild/SOURCES
 	tar --transform "s,^,$(APP_NAME)-$(VERSION)/," -cJf ~/rpmbuild/SOURCES/$(APP_NAME)-$(VERSION).tar.xz \
-		Makefile meson.build README.md include src scripts packaging
+		Makefile meson.build README.md include src scripts packaging cockpit-plugin
 	rpmbuild -ba packaging/iceberg-nm.spec
 
 -include $(DEPS)

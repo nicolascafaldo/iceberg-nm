@@ -1,0 +1,17 @@
+{
+  "version": 0,
+  "requires": {
+    "cockpit": "215"
+  },
+  "menu": {
+    "index": {
+      "label": "iceberg-nm",
+      "order": 42,
+      "keywords": [
+        {
+          "matches": ["network", "wifi", "ethernet", "wireguard", "vpn", "tor", "hotspot", "iceberg", "nm"]
+        }
+      ]
+    }
+  }
+}
