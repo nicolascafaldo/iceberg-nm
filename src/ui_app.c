@@ -269,6 +269,14 @@ static bool sudo_install_tor_config(const iceberg_nm_tor_ctx_t *tor, char *err_o
      * 3. Allow custom DNSPort/TransPort/SocksPort in SELinux tor_port_t if semanage exists.
      * 4. Restore SELinux file contexts and verify config with Fedora's defaults-torrc.
      */
+    char need_unreserved[4] = {0};
+    snprintf(
+        need_unreserved,
+        sizeof(need_unreserved),
+        "%d",
+        (tor->dns_over_tor || tor->mode == ICEBERG_NM_TOR_TRANSPARENT || tor->socks_port != 9050U) ? 1 : 0
+    );
+
     static const char install_script[] =
         "set -e; "
         "install -dm755 /etc/tor /etc/tor/torrc.d; "
@@ -287,10 +295,8 @@ static bool sudo_install_tor_config(const iceberg_nm_tor_ctx_t *tor, char *err_o
         "  install -d -m 0750 -o toranon -g toranon /run/tor /var/lib/tor; "
         "  chown -R toranon:toranon /var/lib/tor /run/tor 2>/dev/null || true; "
         "fi; "
-        "if command -v semanage >/dev/null 2>&1; then "
-        "  semanage port -a -t tor_port_t -p udp \"$2\" 2>/dev/null || semanage port -m -t tor_port_t -p udp \"$2\" 2>/dev/null || true; "
-        "  semanage port -a -t tor_port_t -p tcp \"$3\" 2>/dev/null || semanage port -m -t tor_port_t -p tcp \"$3\" 2>/dev/null || true; "
-        "  semanage port -a -t tor_port_t -p tcp \"$4\" 2>/dev/null || semanage port -m -t tor_port_t -p tcp \"$4\" 2>/dev/null || true; "
+        "if [ \"$5\" = \"1\" ] && command -v setsebool >/dev/null 2>&1; then "
+        "  setsebool -P tor_bind_all_unreserved_ports 1 2>/dev/null || true; "
         "fi; "
         "restorecon -RF /etc/tor /var/lib/tor /run/tor 2>/dev/null || true; "
         "VERIFY_CMD='/usr/bin/tor --runasdaemon 0 -f /etc/tor/torrc --verify-config'; "
@@ -309,7 +315,7 @@ static bool sudo_install_tor_config(const iceberg_nm_tor_ctx_t *tor, char *err_o
 
     char *argv[] = {
         "sudo", "-n", "sh", "-c", (char *)install_script, "_",
-        tmp_tor, dns_port_s, trans_port_s, socks_port_s, nullptr
+        tmp_tor, dns_port_s, trans_port_s, socks_port_s, need_unreserved, nullptr
     };
     bool ok = sudo_run_argv_err(nullptr, argv, err_out, err_cap);
     unlink(tmp_tor);
@@ -393,14 +399,20 @@ static bool execute_privileged_action(
                 }
                 break;
             }
-            char *argv[] = {"sudo", "-n", "systemctl", "restart", "tor.service", nullptr};
+            static const char start_script[] =
+                "systemctl reset-failed tor.service 2>/dev/null || true; "
+                "if ! systemctl restart tor.service 2>/dev/null; then "
+                "  journalctl -u tor.service -n 15 --no-pager -o cat >&2; "
+                "  exit 1; "
+                "fi";
+            char *argv[] = {"sudo", "-n", "sh", "-c", (char *)start_script, nullptr};
             if (sudo_run_argv_err(nullptr, argv, cmd_err, sizeof(cmd_err))) {
                 tor->enabled = true;
                 snprintf(ui->status_toast, sizeof(ui->status_toast), "Started tor.service (SOCKS5 127.0.0.1:%u).", (unsigned)tor->socks_port);
             } else if (cmd_err[0] != '\0') {
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "tor.service error: %.130s", cmd_err);
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "tor.service: %.135s", cmd_err);
             } else {
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "tor.service failed (run: journalctl -xeu tor.service).");
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "tor.service failed (run: journalctl -u tor -n 20).");
             }
             break;
         }

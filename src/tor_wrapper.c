@@ -140,7 +140,7 @@ void iceberg_nm_tor_init(iceberg_nm_tor_ctx_t *tor) {
     tor->isolate_dest_port = true;
     tor->isolate_dest_addr = true;
 
-    tor->dns_over_tor = true;
+    tor->dns_over_tor = false; /* SOCKS5h resolves DNS natively; enable for Transparent / local DNSPort */
     tor->automap_hosts_on_resolve = true;
     snprintf(tor->virtual_addr_v4, sizeof(tor->virtual_addr_v4), "10.192.0.0/10");
     snprintf(tor->virtual_addr_v6, sizeof(tor->virtual_addr_v6), "[FE80::]/10");
@@ -203,11 +203,7 @@ size_t iceberg_nm_tor_format_torrc(
         "# Managed by iceberg-nm (Fedora 44/45 - %s)\n"
         "# Emergency disable: sudo rm -f %s && sudo systemctl restart tor\n"
         "SocksPort 127.0.0.1:%u%s%s%s%s%s\n"
-        "ControlPort 127.0.0.1:%u\n"
-        "CookieAuthentication %d\n"
-        "CookieAuthFile /run/tor/control.authcookie\n"
-        "CookieAuthFileGroupReadable %d\n"
-        "DataDirectoryGroupReadable 1\n",
+        "ControlPort 127.0.0.1:%u\n",
         ICEBERG_NM_FILE_TORRC_DROPIN,
         ICEBERG_NM_FILE_TORRC_DROPIN,
         (unsigned)tor->socks_port,
@@ -216,9 +212,7 @@ size_t iceberg_nm_tor_format_torrc(
         tor->isolate_client_protocol ? " IsolateClientProtocol" : "",
         tor->isolate_dest_port ? " IsolateDestPort" : "",
         tor->isolate_dest_addr ? " IsolateDestAddr" : "",
-        (unsigned)tor->control_port,
-        tor->cookie_auth ? 1 : 0,
-        tor->cookie_group_readable ? 1 : 0
+        (unsigned)tor->control_port
     );
     append_fmt(out_buf, out_cap, &pos, line);
 
