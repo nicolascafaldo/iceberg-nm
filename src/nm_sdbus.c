@@ -50,12 +50,15 @@ bool iceberg_nm_check_kernel_version(iceberg_nm_kernel_info_t *out_info) {
     out_info->minor = min;
     out_info->patch = pat;
 
-    bool ok_f44 = (maj > ICEBERG_NM_KERNEL_REQ_MAJOR) ||
-                  (maj == ICEBERG_NM_KERNEL_REQ_MAJOR && min > ICEBERG_NM_KERNEL_REQ_MINOR) ||
-                  (maj == ICEBERG_NM_KERNEL_REQ_MAJOR && min == ICEBERG_NM_KERNEL_REQ_MINOR && pat >= ICEBERG_NM_KERNEL_REQ_PATCH);
-    bool ok_f45 = (maj > ICEBERG_NM_KERNEL_F45_MAJOR) ||
-                  (maj == ICEBERG_NM_KERNEL_F45_MAJOR && min > ICEBERG_NM_KERNEL_F45_MINOR) ||
-                  (maj == ICEBERG_NM_KERNEL_F45_MAJOR && min == ICEBERG_NM_KERNEL_F45_MINOR && pat >= ICEBERG_NM_KERNEL_F45_PATCH);
+    const uint64_t ver_cur = ((uint64_t)maj << 32) | ((uint64_t)min << 16) | (uint64_t)pat;
+    const uint64_t ver_f44 = ((uint64_t)ICEBERG_NM_KERNEL_REQ_MAJOR << 32) |
+                             ((uint64_t)ICEBERG_NM_KERNEL_REQ_MINOR << 16) |
+                             (uint64_t)ICEBERG_NM_KERNEL_REQ_PATCH;
+    const uint64_t ver_f45 = ((uint64_t)ICEBERG_NM_KERNEL_F45_MAJOR << 32) |
+                             ((uint64_t)ICEBERG_NM_KERNEL_F45_MINOR << 16) |
+                             (uint64_t)ICEBERG_NM_KERNEL_F45_PATCH;
+    bool ok_f44 = ver_cur >= ver_f44;
+    bool ok_f45 = ver_cur >= ver_f45;
     out_info->meets_minimum = ok_f44;
     out_info->meets_f45_mlo = ok_f45;
     return ok_f44;
@@ -179,7 +182,9 @@ static void inspect_wifi_device(iceberg_nm_nm_ctx_t *ctx, const char *dev_path, 
             snprintf(p->iface, sizeof(p->iface), "%s", iface);
             memcpy(p->ssid, ssid_ptr, ssid_len);
             p->ssid[ssid_len] = '\0';
-            snprintf(p->name, sizeof(p->name), "%s", p->ssid);
+            const size_t name_len = (ssid_len < sizeof(p->name) - 1U) ? ssid_len : (sizeof(p->name) - 1U);
+            memcpy(p->name, ssid_ptr, name_len);
+            p->name[name_len] = '\0';
             sd_bus_message_unref(ssid_msg);
 
             uint8_t strength = 0U;

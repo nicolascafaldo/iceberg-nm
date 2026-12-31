@@ -288,7 +288,7 @@ void iceberg_nm_ui_render_frame(
             (void)iceberg_nm_wg_generate_keypair(&srv->keys, false);
         }
         if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){wg_card.x + 332.0f, wg_card.y + 158.0f, 156.0f, 34.0f}, "Write Fedora Configs", false)) {
-            (void)iceberg_nm_wg_write_system_configs(srv);
+            (void)iceberg_nm_wg_write_system_configs(srv, tor);
         }
 
         if (ui->wg_peer_qr_tex != 0U) {
