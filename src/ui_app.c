@@ -1,9 +1,336 @@
 #include "iceberg_nm_app.h"
 
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static bool is_valid_iface(const char *s) {
+    if (s == nullptr || s[0] == '\0') {
+        return false;
+    }
+    size_t n = strlen(s);
+    if (n > 15U) {
+        return false;
+    }
+    for (size_t i = 0U; i < n; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool sudo_run_argv(const char *password, char *const argv[]) {
+    int pw_pipe[2] = {-1, -1};
+    if (pipe(pw_pipe) != 0) {
+        return false;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pw_pipe[0]);
+        close(pw_pipe[1]);
+        return false;
+    }
+    if (pid == 0) {
+        (void)dup2(pw_pipe[0], STDIN_FILENO);
+        close(pw_pipe[0]);
+        close(pw_pipe[1]);
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            (void)dup2(devnull, STDOUT_FILENO);
+            (void)dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        execvp("sudo", argv);
+        _exit(127);
+    }
+
+    close(pw_pipe[0]);
+    if (password != nullptr && password[0] != '\0') {
+        size_t len = strlen(password);
+        ssize_t w1 = write(pw_pipe[1], password, len);
+        ssize_t w2 = write(pw_pipe[1], "\n", 1U);
+        (void)w1;
+        (void)w2;
+    }
+    close(pw_pipe[1]);
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        /* retry if interrupted */
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+static bool sudo_has_privileges(void) {
+    if (geteuid() == 0U) {
+        return true;
+    }
+    char *argv[] = {"sudo", "-n", "true", nullptr};
+    return sudo_run_argv(nullptr, argv);
+}
+
+static bool write_secure_temp(char tmpl[64], const char *data, size_t len) {
+    int fd = mkstemp(tmpl);
+    if (fd < 0) {
+        return false;
+    }
+    size_t written = 0U;
+    while (written < len) {
+        ssize_t n = write(fd, data + written, len - written);
+        if (n <= 0) {
+            close(fd);
+            unlink(tmpl);
+            return false;
+        }
+        written += (size_t)n;
+    }
+    close(fd);
+    return true;
+}
+
+static bool sudo_install_wg_configs(const iceberg_nm_wg_tunnel_t *srv, const iceberg_nm_tor_ctx_t *tor) {
+    if (srv == nullptr || !is_valid_iface(srv->iface)) {
+        return false;
+    }
+    if (geteuid() == 0U) {
+        return iceberg_nm_wg_write_system_configs(srv, tor);
+    }
+
+    char wg_buf[8192] = {0};
+    size_t wg_len = iceberg_nm_wg_export_server_conf(srv, wg_buf, sizeof(wg_buf));
+    if (wg_len == 0U) {
+        return false;
+    }
+
+    static const char sysctl_body[] =
+        "# Managed by iceberg-nm (Fedora 44/45 WireGuard gateway)\n"
+        "net.ipv4.ip_forward = 1\n"
+        "net.ipv6.conf.all.forwarding = 1\n"
+        "net.ipv4.conf.all.src_valid_mark = 1\n";
+
+    char nft_buf[4096] = {0};
+    const char *upstream = srv->upstream_iface[0] != '\0' ? srv->upstream_iface : "enp4s0";
+    int nft_n = snprintf(
+        nft_buf,
+        sizeof(nft_buf),
+        "#!/usr/sbin/nft -f\n"
+        "# Managed by iceberg-nm (Fedora 44/45 WireGuard + Tor nftables rules)\n"
+        "table inet iceberg_nm_wg\n"
+        "delete table inet iceberg_nm_wg\n"
+        "table inet iceberg_nm_wg {\n"
+        "  chain postrouting {\n"
+        "    type nat hook postrouting priority srcnat; policy accept;\n"
+        "%s%s%s"
+        "  }\n"
+        "  chain prerouting {\n"
+        "    type nat hook prerouting priority dstnat; policy accept;\n"
+        "  }\n"
+        "  chain output {\n"
+        "    type filter hook output priority filter; policy accept;\n"
+        "  }\n"
+        "}\n",
+        srv->enable_nat_masquerade ? "    oifname \"" : "",
+        srv->enable_nat_masquerade ? upstream : "",
+        srv->enable_nat_masquerade ? "\" masquerade\n" : ""
+    );
+    if (nft_n <= 0 || (size_t)nft_n >= sizeof(nft_buf)) {
+        return false;
+    }
+
+    char tmp_wg[64]     = "/tmp/iceberg-nm-wg-XXXXXX";
+    char tmp_sysctl[64] = "/tmp/iceberg-nm-sys-XXXXXX";
+    char tmp_nft[64]    = "/tmp/iceberg-nm-nft-XXXXXX";
+    if (!write_secure_temp(tmp_wg, wg_buf, wg_len)) {
+        return false;
+    }
+    if (!write_secure_temp(tmp_sysctl, sysctl_body, sizeof(sysctl_body) - 1U)) {
+        unlink(tmp_wg);
+        return false;
+    }
+    if (!write_secure_temp(tmp_nft, nft_buf, (size_t)nft_n)) {
+        unlink(tmp_wg);
+        unlink(tmp_sysctl);
+        return false;
+    }
+
+    char wg_dest[128] = {0};
+    snprintf(wg_dest, sizeof(wg_dest), "/etc/wireguard/%s.conf", srv->iface);
+
+    static const char install_script[] =
+        "set -e; "
+        "install -dm700 /etc/wireguard /etc/iceberg-nm/wireguard/peers; "
+        "install -dm755 /etc/nftables /etc/sysctl.d; "
+        "install -m 0600 \"$1\" \"$2\"; "
+        "install -m 0644 \"$3\" /etc/sysctl.d/99-iceberg-nm-forwarding.conf; "
+        "install -m 0644 \"$4\" /etc/nftables/iceberg-nm-wg-tor.nft; "
+        "sysctl -q -p /etc/sysctl.d/99-iceberg-nm-forwarding.conf || true";
+
+    char *argv[] = {
+        "sudo", "-n", "sh", "-c", (char *)install_script, "_",
+        tmp_wg, wg_dest, tmp_sysctl, tmp_nft, nullptr
+    };
+    bool ok = sudo_run_argv(nullptr, argv);
+
+    unlink(tmp_wg);
+    unlink(tmp_sysctl);
+    unlink(tmp_nft);
+    return ok;
+}
+
+static bool sudo_install_tor_config(const iceberg_nm_tor_ctx_t *tor) {
+    if (tor == nullptr) {
+        return false;
+    }
+    if (geteuid() == 0U) {
+        return iceberg_nm_tor_write_system_config(tor);
+    }
+
+    char torrc_buf[8192] = {0};
+    size_t len = iceberg_nm_tor_format_torrc(tor, torrc_buf, sizeof(torrc_buf));
+    if (len == 0U) {
+        return false;
+    }
+
+    char tmp_tor[64] = "/tmp/iceberg-nm-tor-XXXXXX";
+    if (!write_secure_temp(tmp_tor, torrc_buf, len)) {
+        return false;
+    }
+
+    static const char install_script[] =
+        "set -e; "
+        "install -dm755 /etc/tor/torrc.d; "
+        "install -m 0644 \"$1\" /etc/tor/torrc.d/99-iceberg-nm.conf; "
+        "if [ -f /etc/tor/torrc ] && ! grep -Eq '^[[:space:]]*%include[[:space:]]+/etc/tor/torrc\\.d' /etc/tor/torrc; then "
+        "  printf '\\n%%include /etc/tor/torrc.d/*.conf\\n' >> /etc/tor/torrc; "
+        "fi";
+
+    char *argv[] = {"sudo", "-n", "sh", "-c", (char *)install_script, "_", tmp_tor, nullptr};
+    bool ok = sudo_run_argv(nullptr, argv);
+    unlink(tmp_tor);
+    return ok;
+}
+
+static bool execute_privileged_action(
+    iceberg_nm_ui_state_t *ui,
+    iceberg_nm_nm_ctx_t *nm,
+    const char *password
+) {
+    (void)nm;
+    if (geteuid() != 0U && password != nullptr && password[0] != '\0') {
+        char *val_argv[] = {"sudo", "-S", "-p", "", "-v", nullptr};
+        if (!sudo_run_argv(password, val_argv)) {
+            snprintf(ui->sudo_error, sizeof(ui->sudo_error), "Authentication failed. Check your sudo password and try again.");
+            return false;
+        }
+    }
+
+    iceberg_nm_wg_tunnel_t *srv = &ui->privacy.self_hosted_server;
+    iceberg_nm_tor_ctx_t *tor = &ui->privacy.tor;
+
+    switch (ui->sudo_action) {
+        case ICEBERG_NM_SUDO_WG_WRITE: {
+            if (sudo_install_wg_configs(srv, tor)) {
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Wrote /etc/wireguard/%s.conf, nftables, and sysctl.", srv->iface);
+            } else {
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to install WireGuard configs.");
+            }
+            break;
+        }
+        case ICEBERG_NM_SUDO_WG_START: {
+            if (!is_valid_iface(srv->iface)) {
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Invalid WireGuard interface name.");
+                break;
+            }
+            (void)sudo_install_wg_configs(srv, tor);
+            char wg_path[128] = {0};
+            snprintf(wg_path, sizeof(wg_path), "/etc/wireguard/%s.conf", srv->iface);
+            char *argv[] = {"sudo", "-n", "wg-quick", "up", wg_path, nullptr};
+            if (sudo_run_argv(nullptr, argv)) {
+                srv->active = true;
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "WireGuard server '%s' started with sudo.", srv->iface);
+            } else {
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to bring up '%s' (is wireguard-tools installed?).", srv->iface);
+            }
+            break;
+        }
+        case ICEBERG_NM_SUDO_WG_STOP: {
+            if (!is_valid_iface(srv->iface)) {
+                break;
+            }
+            char wg_path[128] = {0};
+            snprintf(wg_path, sizeof(wg_path), "/etc/wireguard/%s.conf", srv->iface);
+            char *argv[] = {"sudo", "-n", "wg-quick", "down", wg_path, nullptr};
+            (void)sudo_run_argv(nullptr, argv);
+            srv->active = false;
+            snprintf(ui->status_toast, sizeof(ui->status_toast), "WireGuard server '%s' stopped.", srv->iface);
+            break;
+        }
+        case ICEBERG_NM_SUDO_TOR_WRITE: {
+            if (sudo_install_tor_config(tor)) {
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Wrote /etc/tor/torrc.d/99-iceberg-nm.conf.");
+            } else {
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to write /etc/tor/torrc.d/99-iceberg-nm.conf.");
+            }
+            break;
+        }
+        case ICEBERG_NM_SUDO_TOR_START: {
+            (void)sudo_install_tor_config(tor);
+            char *argv[] = {"sudo", "-n", "systemctl", "reload-or-restart", "tor.service", nullptr};
+            if (sudo_run_argv(nullptr, argv)) {
+                tor->enabled = true;
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Started tor.service (SOCKS5 127.0.0.1:%u).", (unsigned)tor->socks_port);
+            } else {
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to start tor.service (is tor installed?).");
+            }
+            break;
+        }
+        case ICEBERG_NM_SUDO_TOR_STOP: {
+            char *argv[] = {"sudo", "-n", "systemctl", "stop", "tor.service", nullptr};
+            (void)sudo_run_argv(nullptr, argv);
+            tor->enabled = false;
+            tor->bootstrap_percent = 0U;
+            snprintf(ui->status_toast, sizeof(ui->status_toast), "Stopped tor.service.");
+            break;
+        }
+        case ICEBERG_NM_SUDO_NONE:
+        default:
+            break;
+    }
+
+    ui->sudo_action = ICEBERG_NM_SUDO_NONE;
+    ui->sudo_modal_open = false;
+    ui->sudo_error[0] = '\0';
+    return true;
+}
+
+static void request_privileged_action(
+    iceberg_nm_ui_state_t *ui,
+    iceberg_nm_nm_ctx_t *nm,
+    enum iceberg_nm_sudo_action action,
+    const char *desc
+) {
+    ui->sudo_action = action;
+    ui->sudo_error[0] = '\0';
+    snprintf(ui->sudo_prompt_desc, sizeof(ui->sudo_prompt_desc), "%s", desc != nullptr ? desc : "Administrator privileges required.");
+
+    if (sudo_has_privileges()) {
+        (void)execute_privileged_action(ui, nm, nullptr);
+        return;
+    }
+
+    explicit_bzero(ui->sudo_password, sizeof(ui->sudo_password));
+    ui->sudo_modal_open = true;
+    ui->focused_field = 900;
+}
 
 static const char *detect_active_upstream(const iceberg_nm_nm_ctx_t *nm) {
     if (nm == nullptr) {
@@ -89,6 +416,7 @@ void iceberg_nm_ui_shutdown(iceberg_nm_ui_state_t *ui) {
     if (ui == nullptr) {
         return;
     }
+    explicit_bzero(ui->sudo_password, sizeof(ui->sudo_password));
     if (ui->hotspot_qr_tex != 0U) {
         glDeleteTextures(1, &ui->hotspot_qr_tex);
         ui->hotspot_qr_tex = 0U;
@@ -181,7 +509,8 @@ void iceberg_nm_ui_render_frame(
     const iceberg_nm_palette_t *pal = &theme->active;
     float w = (float)win->width;
     float h = (float)win->height;
-    const iceberg_nm_input_state_t *in = &win->input;
+    const iceberg_nm_input_state_t blocked_in = {0};
+    const iceberg_nm_input_state_t *in = ui->sudo_modal_open ? &blocked_in : &win->input;
 
     iceberg_nm_gl_begin(gl, win->width, win->height, pal->canvas);
     iceberg_nm_gl_set_theme(
@@ -368,11 +697,14 @@ void iceberg_nm_ui_render_frame(
                     if (iceberg_nm_wg_nm_apply_and_up(nm->bus, srv)) {
                         snprintf(ui->status_toast, sizeof(ui->status_toast), "WireGuard server '%s' started via NetworkManager.", srv->iface);
                     } else {
-                        snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to start WireGuard (check sudo / wireguard-tools).");
+                        request_privileged_action(ui, nm, ICEBERG_NM_SUDO_WG_START, "Install WireGuard config & bring up tunnel with sudo");
                     }
                 } else {
-                    (void)iceberg_nm_wg_nm_down(nm->bus, srv);
-                    snprintf(ui->status_toast, sizeof(ui->status_toast), "WireGuard server '%s' stopped.", srv->iface);
+                    if (iceberg_nm_wg_nm_down(nm->bus, srv)) {
+                        snprintf(ui->status_toast, sizeof(ui->status_toast), "WireGuard server '%s' stopped.", srv->iface);
+                    } else {
+                        request_privileged_action(ui, nm, ICEBERG_NM_SUDO_WG_STOP, "Bring down WireGuard tunnel with sudo");
+                    }
                 }
             }
             cy += 26.0f;
@@ -486,11 +818,7 @@ void iceberg_nm_ui_render_frame(
                 }
             }
             if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1 + btn_w + 12.0f, r3y, btn_w, 36.0f}, "Write Configs", false)) {
-                if (iceberg_nm_wg_write_system_configs(srv, tor)) {
-                    snprintf(ui->status_toast, sizeof(ui->status_toast), "Wrote /etc/wireguard/%s.conf, nftables, and sysctl.", srv->iface);
-                } else {
-                    snprintf(ui->status_toast, sizeof(ui->status_toast), "Write failed (needs root/sudo for /etc/wireguard).");
-                }
+                request_privileged_action(ui, nm, ICEBERG_NM_SUDO_WG_WRITE, "Write /etc/wireguard, /etc/nftables, and /etc/sysctl.d configs");
             }
             r3y += 46.0f;
 
@@ -544,11 +872,14 @@ void iceberg_nm_ui_render_frame(
                     if (iceberg_nm_tor_start(nm->bus, tor)) {
                         snprintf(ui->status_toast, sizeof(ui->status_toast), "Started tor.service (SOCKS5 127.0.0.1:%u).", (unsigned)tor->socks_port);
                     } else {
-                        snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to start tor.service (is tor installed?).");
+                        request_privileged_action(ui, nm, ICEBERG_NM_SUDO_TOR_START, "Install torrc.d config & start tor.service with sudo");
                     }
                 } else {
-                    (void)iceberg_nm_tor_stop(nm->bus, tor);
-                    snprintf(ui->status_toast, sizeof(ui->status_toast), "Stopped tor.service.");
+                    if (iceberg_nm_tor_stop(nm->bus, tor)) {
+                        snprintf(ui->status_toast, sizeof(ui->status_toast), "Stopped tor.service.");
+                    } else {
+                        request_privileged_action(ui, nm, ICEBERG_NM_SUDO_TOR_STOP, "Stop tor.service with sudo");
+                    }
                 }
             }
             ty += 26.0f;
@@ -648,10 +979,7 @@ void iceberg_nm_ui_render_frame(
                 }
             }
             if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1 + tbtn_w + 12.0f, t3y, tbtn_w, 36.0f}, "Write torrc.d", false)) {
-                bool ok = iceberg_nm_tor_write_system_config(tor);
-                snprintf(ui->status_toast, sizeof(ui->status_toast),
-                    ok ? "Wrote /etc/tor/torrc.d/99-iceberg-nm.conf."
-                       : "Failed to write torrc.d (needs root/sudo).");
+                request_privileged_action(ui, nm, ICEBERG_NM_SUDO_TOR_WRITE, "Write /etc/tor/torrc.d/99-iceberg-nm.conf with sudo");
             }
             if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){x1 + (tbtn_w + 12.0f) * 2.0f, t3y, tbtn_w, 36.0f}, "Reset Defaults", false)) {
                 iceberg_nm_tor_init(tor);
@@ -713,6 +1041,78 @@ void iceberg_nm_ui_render_frame(
         if (iceberg_nm_gl_button(gl, in, (iceberg_nm_rect_t){card.x + 264.0f, card.y + 184.0f, 96.0f, 34.0f}, "Dark", theme->mode == ICEBERG_NM_THEME_DARK)) {
             theme->mode = ICEBERG_NM_THEME_DARK;
             iceberg_nm_theme_resolve(theme);
+        }
+    }
+
+    /* ---------------- Sudo Privilege Elevation Pop-Up Modal ---------------- */
+    if (ui->sudo_modal_open) {
+        const iceberg_nm_input_state_t *min = &win->input;
+        iceberg_nm_gl_draw_rounded_rect(
+            gl,
+            (iceberg_nm_rect_t){0.0f, 0.0f, w, h},
+            0.0f,
+            (iceberg_nm_color_t){0.0f, 0.0f, 0.0f, 0.62f},
+            (iceberg_nm_color_t){0.0f, 0.0f, 0.0f, 0.0f},
+            0.0f
+        );
+
+        float mw = fminf(460.0f, w - 48.0f);
+        float mh = ui->sudo_error[0] != '\0' ? 248.0f : 224.0f;
+        float mx = (w - mw) * 0.5f;
+        float my = (h - mh) * 0.5f;
+        iceberg_nm_rect_t modal = {mx, my, mw, mh};
+
+        iceberg_nm_gl_draw_rounded_rect(gl, modal, 14.0f, pal->surface, pal->accent, 1.5f);
+
+        float px = mx + 24.0f;
+        float pw = mw - 48.0f;
+        float py = my + 22.0f;
+
+        iceberg_nm_gl_draw_text(gl, px, py, 1.0f, pal->text, "Administrator Privileges Required");
+        py += 28.0f;
+        iceberg_nm_gl_draw_text(gl, px, py, 0.76f, pal->muted, ui->sudo_prompt_desc);
+        py += 30.0f;
+
+        iceberg_nm_gl_draw_text(gl, px, py, 0.78f, pal->text, "sudo password");
+        py += 20.0f;
+        bool enter_submit = iceberg_nm_gl_password_input(
+            gl, min, (iceberg_nm_rect_t){px, py, pw, 36.0f},
+            900, &ui->focused_field, ui->sudo_password, sizeof(ui->sudo_password),
+            "Enter your Linux user password"
+        );
+        py += 44.0f;
+
+        if (ui->sudo_error[0] != '\0') {
+            iceberg_nm_gl_draw_text(
+                gl, px, py, 0.74f,
+                (iceberg_nm_color_t){0.95f, 0.36f, 0.36f, 1.0f},
+                ui->sudo_error
+            );
+            py += 24.0f;
+        }
+
+        float b_w = 122.0f;
+        bool cancel_clicked = min->key_escape || iceberg_nm_gl_button(
+            gl, min, (iceberg_nm_rect_t){mx + mw - 24.0f - b_w * 2.0f - 10.0f, py + 4.0f, b_w, 36.0f},
+            "Cancel", false
+        );
+        bool auth_clicked = enter_submit || iceberg_nm_gl_button(
+            gl, min, (iceberg_nm_rect_t){mx + mw - 24.0f - b_w, py + 4.0f, b_w, 36.0f},
+            "Authenticate", true
+        );
+
+        if (cancel_clicked) {
+            explicit_bzero(ui->sudo_password, sizeof(ui->sudo_password));
+            ui->sudo_modal_open = false;
+            ui->sudo_action = ICEBERG_NM_SUDO_NONE;
+            ui->sudo_error[0] = '\0';
+            ui->focused_field = 0;
+        } else if (auth_clicked) {
+            bool ok = execute_privileged_action(ui, nm, ui->sudo_password);
+            explicit_bzero(ui->sudo_password, sizeof(ui->sudo_password));
+            if (ok) {
+                ui->focused_field = 0;
+            }
         }
     }
 }

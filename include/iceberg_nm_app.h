@@ -19,6 +19,16 @@ enum iceberg_nm_tab : uint8_t {
     ICEBERG_NM_TAB_SETTINGS,
 };
 
+enum iceberg_nm_sudo_action : uint8_t {
+    ICEBERG_NM_SUDO_NONE = 0,
+    ICEBERG_NM_SUDO_WG_WRITE,
+    ICEBERG_NM_SUDO_WG_START,
+    ICEBERG_NM_SUDO_WG_STOP,
+    ICEBERG_NM_SUDO_TOR_WRITE,
+    ICEBERG_NM_SUDO_TOR_START,
+    ICEBERG_NM_SUDO_TOR_STOP,
+};
+
 typedef struct iceberg_nm_ui_state {
     enum iceberg_nm_tab active_tab;
     int32_t selected_wifi_idx; /* -1 = none */
@@ -31,6 +41,13 @@ typedef struct iceberg_nm_ui_state {
     char tor_socks_buf[16];
     char tor_dns_buf[16];
     char status_toast[160];
+
+    /* In-app sudo privilege elevation modal */
+    bool sudo_modal_open;
+    enum iceberg_nm_sudo_action sudo_action;
+    char sudo_prompt_desc[160];
+    char sudo_password[128];
+    char sudo_error[160];
 
     GLuint hotspot_qr_tex;
     GLuint wg_peer_qr_tex;

@@ -628,12 +628,15 @@ bool iceberg_nm_wg_write_system_configs(
     (void)ensure_dir_recursive("/etc/sysctl.d", 0755U);
 
     /* 1. Write /etc/wireguard/<iface>.conf with strict 0600 permissions */
+    bool ok = true;
     char conf_buf[8192] = {0};
     size_t conf_len = iceberg_nm_wg_export_server_conf(tunnel, conf_buf, sizeof(conf_buf));
     if (conf_len > 0U) {
         char wg_path[256] = {0};
         snprintf(wg_path, sizeof(wg_path), "%s/%s.conf", ICEBERG_NM_DIR_WG, tunnel->iface);
-        (void)write_file_atomic(wg_path, conf_buf, conf_len, 0600U);
+        if (!write_file_atomic(wg_path, conf_buf, conf_len, 0600U)) {
+            ok = false;
+        }
     }
 
     /* 2. Write /etc/sysctl.d/99-iceberg-nm-forwarding.conf for Fedora 44/45 forwarding */
@@ -643,7 +646,9 @@ bool iceberg_nm_wg_write_system_configs(
             "net.ipv4.ip_forward = 1\n"
             "net.ipv6.conf.all.forwarding = 1\n"
             "net.ipv4.conf.all.src_valid_mark = 1\n";
-        (void)write_file_atomic(ICEBERG_NM_FILE_SYSCTL, sysctl_body, sizeof(sysctl_body) - 1U, 0644U);
+        if (!write_file_atomic(ICEBERG_NM_FILE_SYSCTL, sysctl_body, sizeof(sysctl_body) - 1U, 0644U)) {
+            ok = false;
+        }
     }
 
     /* 3. Write /etc/nftables/iceberg-nm-wg-tor.nft (NAT + Kill-Switch + optional Tor TransPort) */
@@ -700,9 +705,11 @@ bool iceberg_nm_wg_write_system_configs(
             );
             strncat(nft_buf, extra, sizeof(nft_buf) - strlen(nft_buf) - 1U);
         }
-        (void)write_file_atomic(ICEBERG_NM_FILE_NFT_RULES, nft_buf, strlen(nft_buf), 0644U);
+        if (!write_file_atomic(ICEBERG_NM_FILE_NFT_RULES, nft_buf, strlen(nft_buf), 0644U)) {
+            ok = false;
+        }
     }
-    return true;
+    return ok;
 }
 
 void iceberg_nm_wg_init_default_server(iceberg_nm_wg_tunnel_t *srv, const char *upstream_iface) {

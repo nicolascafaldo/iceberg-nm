@@ -598,6 +598,88 @@ bool iceberg_nm_gl_text_input(
     return changed;
 }
 
+bool iceberg_nm_gl_password_input(
+    iceberg_nm_gl_ctx_t *gl,
+    const iceberg_nm_input_state_t *in,
+    iceberg_nm_rect_t r,
+    int32_t field_id,
+    int32_t *focused_field,
+    char *buf,
+    size_t buf_cap,
+    const char *placeholder
+) {
+    if (gl == nullptr || in == nullptr || focused_field == nullptr || buf == nullptr || buf_cap < 2U) {
+        return false;
+    }
+
+    bool hovered = iceberg_nm_gl_point_in_rect(in->pointer_x, in->pointer_y, r);
+    if (in->mouse_pressed && hovered) {
+        *focused_field = field_id;
+    }
+
+    bool focused = (*focused_field == field_id);
+    bool submitted = false;
+
+    if (focused) {
+        if (in->key_enter) {
+            submitted = true;
+        } else {
+            size_t len = strlen(buf);
+            if (in->key_backspace && len > 0U) {
+                buf[len - 1U] = '\0';
+                --len;
+            }
+            if (in->text_len > 0U) {
+                for (size_t i = 0U; i < in->text_len && len + 1U < buf_cap; ++i) {
+                    char c = in->text_input[i];
+                    if ((unsigned char)c < 32U || (unsigned char)c >= 127U) {
+                        continue;
+                    }
+                    buf[len++] = c;
+                    buf[len] = '\0';
+                }
+            }
+        }
+    }
+
+    iceberg_nm_color_t fill = gl->theme_is_dark
+        ? (iceberg_nm_color_t){0.075f, 0.088f, 0.12f, 1.0f}
+        : (iceberg_nm_color_t){1.0f, 1.0f, 1.0f, 1.0f};
+    iceberg_nm_color_t accent = (gl->theme_accent.a > 0.0f)
+        ? gl->theme_accent
+        : (iceberg_nm_color_t){0.208f, 0.518f, 0.894f, 1.0f};
+    iceberg_nm_color_t border = focused
+        ? accent
+        : (gl->theme_is_dark ? (iceberg_nm_color_t){0.22f, 0.25f, 0.32f, 1.0f} : (iceberg_nm_color_t){0.83f, 0.85f, 0.89f, 1.0f});
+
+    iceberg_nm_gl_draw_rounded_rect(gl, r, 6.0f, fill, border, focused ? 1.5f : 1.0f);
+
+    size_t len = strlen(buf);
+    char masked[160] = {0};
+    if (len == 0U && !focused) {
+        snprintf(masked, sizeof(masked), "%s", placeholder != nullptr ? placeholder : "Enter sudo password");
+    } else {
+        size_t stars = len < (sizeof(masked) - 2U) ? len : (sizeof(masked) - 2U);
+        memset(masked, '*', stars);
+        if (focused) {
+            masked[stars] = '|';
+            masked[stars + 1U] = '\0';
+        } else {
+            masked[stars] = '\0';
+        }
+    }
+
+    const char *vis = masked;
+    float max_w = r.w - 18.0f;
+    while (*vis != '\0' && iceberg_nm_gl_measure_text(gl, 0.84f, vis) > max_w) {
+        ++vis;
+    }
+
+    iceberg_nm_color_t col = (len == 0U && !focused) ? gl->theme_muted : gl->theme_text;
+    iceberg_nm_gl_draw_text(gl, r.x + 10.0f, r.y + (r.h - 14.0f) * 0.5f, 0.84f, col, vis);
+    return submitted;
+}
+
 void iceberg_nm_gl_signal_bars(
     iceberg_nm_gl_ctx_t *gl,
     float x,

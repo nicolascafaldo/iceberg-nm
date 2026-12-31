@@ -134,6 +134,17 @@ void iceberg_nm_gl_draw_texture(
     bool numeric_only
 );
 
+[[nodiscard]] bool iceberg_nm_gl_password_input(
+    iceberg_nm_gl_ctx_t *gl,
+    const iceberg_nm_input_state_t *in,
+    iceberg_nm_rect_t r,
+    int32_t field_id,
+    int32_t *focused_field,
+    char *buf,
+    size_t buf_cap,
+    const char *placeholder
+);
+
 void iceberg_nm_gl_signal_bars(
     iceberg_nm_gl_ctx_t *gl,
     float x,
