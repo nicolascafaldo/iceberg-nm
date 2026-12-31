@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=WayNet Network Manager
+Comment=Toolkit-free Wayland + OpenGL GUI for NetworkManager
+Exec=waynet
+Icon=network-wireless
+Terminal=false
+Type=Application
+Categories=System;Settings;Network;
+Keywords=wifi;ethernet;network;networkmanager;wayland;xdg;opengl;vpn;hotspot;
+StartupNotify=true

@@ -1,0 +1,6 @@
+{
+  "name": "WayNet — Fedora 45 Wayland Network Manager (C23)",
+  "description": "Native C23 + Wayland GUI Network Manager using libnm with complete Windows and iOS Wi-Fi & Ethernet networking capabilities, live interactive simulator, and exportable Fedora 45 source bundle.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
