@@ -261,6 +261,30 @@ void iceberg_nm_gl_begin(iceberg_nm_gl_ctx_t *gl, int32_t width, int32_t height,
     glClear(GL_COLOR_BUFFER_BIT);
 }
 
+void iceberg_nm_gl_set_theme(
+    iceberg_nm_gl_ctx_t *gl,
+    bool is_dark,
+    iceberg_nm_color_t canvas,
+    iceberg_nm_color_t surface,
+    iceberg_nm_color_t border,
+    iceberg_nm_color_t text,
+    iceberg_nm_color_t muted,
+    iceberg_nm_color_t accent,
+    iceberg_nm_color_t green
+) {
+    if (gl == nullptr) {
+        return;
+    }
+    gl->theme_is_dark = is_dark;
+    gl->theme_canvas  = canvas;
+    gl->theme_surface = surface;
+    gl->theme_border  = border;
+    gl->theme_text    = text;
+    gl->theme_muted   = muted;
+    gl->theme_accent  = accent;
+    gl->theme_green   = green;
+}
+
 void iceberg_nm_gl_draw_rounded_rect(
     iceberg_nm_gl_ctx_t *gl,
     iceberg_nm_rect_t r,
@@ -378,8 +402,30 @@ void iceberg_nm_gl_draw_texture(iceberg_nm_gl_ctx_t *gl, GLuint texture_id, iceb
     glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
+float iceberg_nm_gl_measure_text(const iceberg_nm_gl_ctx_t *gl, float scale, const char *text) {
+    if (gl == nullptr || text == nullptr) {
+        return 0.0f;
+    }
+    float width = 0.0f;
+    for (size_t i = 0U; text[i] != '\0'; ++i) {
+        unsigned char c = (unsigned char)text[i];
+        if (c < 32U || c >= 127U) {
+            continue;
+        }
+        width += (float)gl->glyphs[c].advance_x * scale;
+    }
+    return width;
+}
+
 bool iceberg_nm_gl_point_in_rect(double px, double py, iceberg_nm_rect_t r) {
     return px >= r.x && px <= (r.x + r.w) && py >= r.y && py <= (r.y + r.h);
+}
+
+static iceberg_nm_color_t adjust_color(iceberg_nm_color_t c, float delta) {
+    float r = fminf(1.0f, fmaxf(0.0f, c.r + delta));
+    float g = fminf(1.0f, fmaxf(0.0f, c.g + delta));
+    float b = fminf(1.0f, fmaxf(0.0f, c.b + delta));
+    return (iceberg_nm_color_t){r, g, b, c.a};
 }
 
 bool iceberg_nm_gl_button(
@@ -392,16 +438,38 @@ bool iceberg_nm_gl_button(
     bool hovered = iceberg_nm_gl_point_in_rect(in->pointer_x, in->pointer_y, r);
     bool clicked = hovered && in->mouse_pressed;
 
-    iceberg_nm_color_t fill = primary
-        ? (hovered ? (iceberg_nm_color_t){0.16f, 0.45f, 0.79f, 1.0f} : (iceberg_nm_color_t){0.21f, 0.52f, 0.89f, 1.0f})
-        : (hovered ? (iceberg_nm_color_t){0.94f, 0.95f, 0.97f, 1.0f} : (iceberg_nm_color_t){1.0f, 1.0f, 1.0f, 1.0f});
-    iceberg_nm_color_t border = primary ? fill : (iceberg_nm_color_t){0.83f, 0.85f, 0.89f, 1.0f};
-    iceberg_nm_color_t text_col = primary
-        ? (iceberg_nm_color_t){1.0f, 1.0f, 1.0f, 1.0f}
-        : (iceberg_nm_color_t){0.08f, 0.09f, 0.12f, 1.0f};
+    iceberg_nm_color_t accent = (gl->theme_accent.a > 0.0f)
+        ? gl->theme_accent
+        : (iceberg_nm_color_t){0.208f, 0.518f, 0.894f, 1.0f};
+
+    iceberg_nm_color_t fill;
+    iceberg_nm_color_t border;
+    iceberg_nm_color_t text_col;
+
+    if (primary) {
+        fill = hovered ? adjust_color(accent, gl->theme_is_dark ? 0.07f : -0.06f) : accent;
+        border = fill;
+        text_col = (iceberg_nm_color_t){1.0f, 1.0f, 1.0f, 1.0f};
+    } else if (gl->theme_is_dark) {
+        fill = hovered
+            ? (iceberg_nm_color_t){0.20f, 0.23f, 0.29f, 1.0f}
+            : (iceberg_nm_color_t){0.15f, 0.17f, 0.22f, 1.0f};
+        border = hovered
+            ? (iceberg_nm_color_t){0.30f, 0.34f, 0.42f, 1.0f}
+            : (iceberg_nm_color_t){0.23f, 0.26f, 0.33f, 1.0f};
+        text_col = gl->theme_text;
+    } else {
+        fill = hovered
+            ? (iceberg_nm_color_t){0.93f, 0.94f, 0.97f, 1.0f}
+            : (iceberg_nm_color_t){1.0f, 1.0f, 1.0f, 1.0f};
+        border = (iceberg_nm_color_t){0.83f, 0.85f, 0.89f, 1.0f};
+        text_col = (iceberg_nm_color_t){0.08f, 0.09f, 0.12f, 1.0f};
+    }
 
     iceberg_nm_gl_draw_rounded_rect(gl, r, 7.0f, fill, border, 1.0f);
-    iceberg_nm_gl_draw_text(gl, r.x + 12.0f, r.y + (r.h - 15.0f) * 0.5f, 0.85f, text_col, label);
+    float tw = iceberg_nm_gl_measure_text(gl, 0.82f, label);
+    float tx = (tw + 16.0f < r.w) ? (r.x + (r.w - tw) * 0.5f) : (r.x + 10.0f);
+    iceberg_nm_gl_draw_text(gl, tx, r.y + (r.h - 14.0f) * 0.5f, 0.82f, text_col, label);
     return clicked;
 }
 
@@ -418,20 +486,116 @@ bool iceberg_nm_gl_toggle(
         *state = !(*state);
     }
 
-    iceberg_nm_color_t track_col = *state
-        ? (iceberg_nm_color_t){0.21f, 0.52f, 0.89f, 1.0f}
-        : (iceberg_nm_color_t){0.81f, 0.84f, 0.88f, 1.0f};
-    iceberg_nm_gl_draw_rounded_rect(gl, track, 12.0f, track_col, track_col, 0.0f);
+    iceberg_nm_color_t accent = (gl->theme_accent.a > 0.0f)
+        ? gl->theme_accent
+        : (iceberg_nm_color_t){0.208f, 0.518f, 0.894f, 1.0f};
+    iceberg_nm_color_t off_track = gl->theme_is_dark
+        ? (iceberg_nm_color_t){0.22f, 0.25f, 0.31f, 1.0f}
+        : (iceberg_nm_color_t){0.78f, 0.81f, 0.86f, 1.0f};
+    iceberg_nm_color_t track_col = *state ? accent : off_track;
+    iceberg_nm_color_t border_col = *state
+        ? accent
+        : (gl->theme_is_dark ? (iceberg_nm_color_t){0.30f, 0.34f, 0.42f, 1.0f} : off_track);
+    iceberg_nm_gl_draw_rounded_rect(gl, track, 12.0f, track_col, border_col, 1.0f);
 
     float knob_x = *state ? (x + 22.0f) : (x + 2.0f);
     iceberg_nm_rect_t knob = {knob_x, y + 2.0f, 20.0f, 20.0f};
-    iceberg_nm_gl_draw_rounded_rect(
-        gl, knob, 10.0f,
-        (iceberg_nm_color_t){1.0f, 1.0f, 1.0f, 1.0f},
-        (iceberg_nm_color_t){1.0f, 1.0f, 1.0f, 1.0f},
-        0.0f
-    );
+    iceberg_nm_color_t knob_col = (*state || !gl->theme_is_dark)
+        ? (iceberg_nm_color_t){1.0f, 1.0f, 1.0f, 1.0f}
+        : (iceberg_nm_color_t){0.86f, 0.89f, 0.94f, 1.0f};
+    iceberg_nm_gl_draw_rounded_rect(gl, knob, 10.0f, knob_col, knob_col, 0.0f);
     return clicked;
+}
+
+bool iceberg_nm_gl_text_input(
+    iceberg_nm_gl_ctx_t *gl,
+    const iceberg_nm_input_state_t *in,
+    iceberg_nm_rect_t r,
+    int32_t field_id,
+    int32_t *focused_field,
+    char *buf,
+    size_t buf_cap,
+    const char *placeholder,
+    bool numeric_only
+) {
+    if (gl == nullptr || in == nullptr || focused_field == nullptr || buf == nullptr || buf_cap < 2U) {
+        return false;
+    }
+
+    bool hovered = iceberg_nm_gl_point_in_rect(in->pointer_x, in->pointer_y, r);
+    if (in->mouse_pressed) {
+        if (hovered) {
+            *focused_field = field_id;
+        } else if (*focused_field == field_id) {
+            *focused_field = 0;
+        }
+    }
+
+    bool focused = (*focused_field == field_id);
+    bool changed = false;
+
+    if (focused) {
+        if (in->key_escape || in->key_enter) {
+            *focused_field = 0;
+            focused = false;
+        } else {
+            size_t len = strlen(buf);
+            if (in->key_backspace && len > 0U) {
+                buf[len - 1U] = '\0';
+                changed = true;
+                --len;
+            }
+            if (in->text_len > 0U) {
+                for (size_t i = 0U; i < in->text_len && len + 1U < buf_cap; ++i) {
+                    char c = in->text_input[i];
+                    if ((unsigned char)c < 32U || (unsigned char)c >= 127U) {
+                        continue;
+                    }
+                    if (numeric_only && (c < '0' || c > '9')) {
+                        continue;
+                    }
+                    buf[len++] = c;
+                    buf[len] = '\0';
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    iceberg_nm_color_t fill = gl->theme_is_dark
+        ? (focused ? (iceberg_nm_color_t){0.08f, 0.095f, 0.13f, 1.0f} : (iceberg_nm_color_t){0.07f, 0.082f, 0.11f, 1.0f})
+        : (iceberg_nm_color_t){1.0f, 1.0f, 1.0f, 1.0f};
+    iceberg_nm_color_t accent = (gl->theme_accent.a > 0.0f)
+        ? gl->theme_accent
+        : (iceberg_nm_color_t){0.208f, 0.518f, 0.894f, 1.0f};
+    iceberg_nm_color_t border = focused
+        ? accent
+        : (hovered
+            ? (gl->theme_is_dark ? (iceberg_nm_color_t){0.30f, 0.34f, 0.42f, 1.0f} : (iceberg_nm_color_t){0.65f, 0.69f, 0.76f, 1.0f})
+            : (gl->theme_is_dark ? (iceberg_nm_color_t){0.20f, 0.23f, 0.29f, 1.0f} : (iceberg_nm_color_t){0.83f, 0.85f, 0.89f, 1.0f}));
+
+    iceberg_nm_gl_draw_rounded_rect(gl, r, 6.0f, fill, border, focused ? 1.5f : 1.0f);
+
+    const bool is_empty = (buf[0] == '\0');
+    char display[256] = {0};
+    if (is_empty && !focused) {
+        snprintf(display, sizeof(display), "%s", placeholder != nullptr ? placeholder : "");
+    } else if (focused) {
+        snprintf(display, sizeof(display), "%s|", buf);
+    } else {
+        snprintf(display, sizeof(display), "%s", buf);
+    }
+
+    /* Trim visible prefix from left if text exceeds input box width */
+    const char *vis = display;
+    float max_w = r.w - 18.0f;
+    while (*vis != '\0' && iceberg_nm_gl_measure_text(gl, 0.80f, vis) > max_w) {
+        ++vis;
+    }
+
+    iceberg_nm_color_t col = (is_empty && !focused) ? gl->theme_muted : gl->theme_text;
+    iceberg_nm_gl_draw_text(gl, r.x + 9.0f, r.y + (r.h - 14.0f) * 0.5f, 0.80f, col, vis);
+    return changed;
 }
 
 void iceberg_nm_gl_signal_bars(
@@ -442,13 +606,21 @@ void iceberg_nm_gl_signal_bars(
     bool active
 ) {
     constexpr uint8_t thresholds[4] = {20U, 45U, 70U, 90U};
+    iceberg_nm_color_t accent = (gl->theme_accent.a > 0.0f)
+        ? gl->theme_accent
+        : (iceberg_nm_color_t){0.208f, 0.518f, 0.894f, 1.0f};
+    iceberg_nm_color_t filled_inactive = gl->theme_is_dark
+        ? (iceberg_nm_color_t){0.78f, 0.82f, 0.88f, 1.0f}
+        : (iceberg_nm_color_t){0.16f, 0.19f, 0.24f, 1.0f};
+    iceberg_nm_color_t unfilled = gl->theme_is_dark
+        ? (iceberg_nm_color_t){0.22f, 0.25f, 0.31f, 1.0f}
+        : (iceberg_nm_color_t){0.84f, 0.86f, 0.90f, 1.0f};
+
     for (int i = 0; i < 4; ++i) {
         float h = 4.0f + (float)i * 3.0f;
         iceberg_nm_rect_t bar = {x + (float)i * 5.0f, y + (13.0f - h), 3.0f, h};
         bool filled = signal_percent >= thresholds[i];
-        iceberg_nm_color_t col = filled
-            ? (active ? (iceberg_nm_color_t){0.21f, 0.52f, 0.89f, 1.0f} : (iceberg_nm_color_t){0.16f, 0.19f, 0.24f, 1.0f})
-            : (iceberg_nm_color_t){0.84f, 0.86f, 0.90f, 1.0f};
+        iceberg_nm_color_t col = filled ? (active ? accent : filled_inactive) : unfilled;
         iceberg_nm_gl_draw_rounded_rect(gl, bar, 1.0f, col, col, 0.0f);
     }
 }
@@ -460,53 +632,73 @@ void iceberg_nm_gl_throughput_graph(
     const float *tx_samples,
     size_t count
 ) {
-    iceberg_nm_gl_draw_rounded_rect(
-        gl, r, 8.0f,
-        (iceberg_nm_color_t){0.98f, 0.985f, 0.992f, 1.0f},
-        (iceberg_nm_color_t){0.89f, 0.90f, 0.93f, 1.0f},
-        1.0f
-    );
+    iceberg_nm_color_t bg = gl->theme_is_dark
+        ? (iceberg_nm_color_t){0.072f, 0.082f, 0.106f, 1.0f}
+        : (iceberg_nm_color_t){0.968f, 0.974f, 0.986f, 1.0f};
+    iceberg_nm_color_t border = gl->theme_is_dark
+        ? (iceberg_nm_color_t){0.18f, 0.21f, 0.27f, 1.0f}
+        : (iceberg_nm_color_t){0.86f, 0.88f, 0.92f, 1.0f};
+    iceberg_nm_color_t grid = gl->theme_is_dark
+        ? (iceberg_nm_color_t){0.14f, 0.165f, 0.215f, 0.85f}
+        : (iceberg_nm_color_t){0.88f, 0.90f, 0.94f, 0.85f};
+    iceberg_nm_color_t rx_col = (gl->theme_accent.a > 0.0f)
+        ? (iceberg_nm_color_t){gl->theme_accent.r, gl->theme_accent.g, gl->theme_accent.b, 0.90f}
+        : (iceberg_nm_color_t){0.21f, 0.52f, 0.89f, 0.90f};
+    iceberg_nm_color_t tx_col = (gl->theme_green.a > 0.0f)
+        ? (iceberg_nm_color_t){gl->theme_green.r, gl->theme_green.g, gl->theme_green.b, 0.82f}
+        : (iceberg_nm_color_t){0.20f, 0.78f, 0.45f, 0.82f};
+
+    iceberg_nm_gl_draw_rounded_rect(gl, r, 8.0f, bg, border, 1.0f);
+
+    /* Subtle horizontal reference gridlines */
+    float plot_top = r.y + 28.0f;
+    float plot_h = fmaxf(20.0f, r.h - 38.0f);
+    for (int g = 1; g <= 3; ++g) {
+        float gy = plot_top + plot_h * ((float)g / 4.0f);
+        iceberg_nm_gl_draw_rounded_rect(
+            gl,
+            (iceberg_nm_rect_t){r.x + 10.0f, gy, r.w - 20.0f, 1.0f},
+            0.0f, grid, grid, 0.0f
+        );
+    }
 
     if (count == 0U || rx_samples == nullptr) {
         return;
     }
 
-    float max_v = 50.0f;
+    float max_v = 1.0f;
     for (size_t i = 0U; i < count; ++i) {
         if (rx_samples[i] > max_v) max_v = rx_samples[i];
         if (tx_samples != nullptr && tx_samples[i] > max_v) max_v = tx_samples[i];
     }
 
-    float step = (r.w - 16.0f) / (float)count;
+    /* Live RX / TX readout header inside graph */
+    float last_rx = rx_samples[count - 1U];
+    float last_tx = (tx_samples != nullptr) ? tx_samples[count - 1U] : 0.0f;
+    char legend[128] = {0};
+    snprintf(legend, sizeof(legend), "RX: %.2f Mbps   |   TX: %.2f Mbps   |   Peak: %.1f Mbps", last_rx, last_tx, max_v);
+    iceberg_nm_gl_draw_text(gl, r.x + 12.0f, r.y + 7.0f, 0.72f, gl->theme_muted, legend);
+
+    float step = (r.w - 20.0f) / (float)count;
     for (size_t i = 0U; i < count; ++i) {
-        float rx_h = (rx_samples[i] / max_v) * (r.h - 24.0f);
+        float rx_h = (rx_samples[i] / max_v) * plot_h;
         iceberg_nm_rect_t bar_rx = {
-            r.x + 8.0f + (float)i * step,
-            r.y + r.h - 8.0f - rx_h,
-            fmaxf(2.0f, step * 0.45f),
+            r.x + 10.0f + (float)i * step,
+            r.y + r.h - 10.0f - fmaxf(2.0f, rx_h),
+            fmaxf(2.0f, step * 0.44f),
             fmaxf(2.0f, rx_h),
         };
-        iceberg_nm_gl_draw_rounded_rect(
-            gl, bar_rx, 1.5f,
-            (iceberg_nm_color_t){0.21f, 0.52f, 0.89f, 0.85f},
-            (iceberg_nm_color_t){0.21f, 0.52f, 0.89f, 0.85f},
-            0.0f
-        );
+        iceberg_nm_gl_draw_rounded_rect(gl, bar_rx, 1.5f, rx_col, rx_col, 0.0f);
 
         if (tx_samples != nullptr) {
-            float tx_h = (tx_samples[i] / max_v) * (r.h - 24.0f);
+            float tx_h = (tx_samples[i] / max_v) * plot_h;
             iceberg_nm_rect_t bar_tx = {
                 bar_rx.x + bar_rx.w + 1.0f,
-                r.y + r.h - 8.0f - tx_h,
-                fmaxf(2.0f, step * 0.35f),
+                r.y + r.h - 10.0f - fmaxf(2.0f, tx_h),
+                fmaxf(2.0f, step * 0.36f),
                 fmaxf(2.0f, tx_h),
             };
-            iceberg_nm_gl_draw_rounded_rect(
-                gl, bar_tx, 1.5f,
-                (iceberg_nm_color_t){0.09f, 0.64f, 0.29f, 0.78f},
-                (iceberg_nm_color_t){0.09f, 0.64f, 0.29f, 0.78f},
-                0.0f
-            );
+            iceberg_nm_gl_draw_rounded_rect(gl, bar_tx, 1.5f, tx_col, tx_col, 0.0f);
         }
     }
 }

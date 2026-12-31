@@ -23,6 +23,13 @@ typedef struct iceberg_nm_ui_state {
     enum iceberg_nm_tab active_tab;
     int32_t selected_wifi_idx; /* -1 = none */
     bool inspector_open;
+    int32_t focused_field;     /* 0 = none */
+    float vpn_scroll_y;
+
+    char wg_port_buf[16];
+    char tor_socks_buf[16];
+    char tor_dns_buf[16];
+    char status_toast[160];
 
     GLuint hotspot_qr_tex;
     GLuint wg_peer_qr_tex;

@@ -578,6 +578,14 @@ size_t iceberg_nm_wg_export_peer_conf(
                            ? peer_private_key
                            : "<INSERT_CLIENT_PRIVATE_KEY>";
 
+    char fallback_ep[64] = {0};
+    snprintf(
+        fallback_ep,
+        sizeof(fallback_ep),
+        "<YOUR_PUBLIC_IP>:%u",
+        (unsigned)(server->listen_port > 0U ? server->listen_port : 51820U)
+    );
+
     int n = snprintf(
         out_buf,
         out_cap,
@@ -600,7 +608,7 @@ size_t iceberg_nm_wg_export_peer_conf(
         p->preshared_key[0] != '\0' ? "PresharedKey = " : "",
         p->preshared_key[0] != '\0' ? p->preshared_key : "",
         p->preshared_key[0] != '\0' ? "\n" : "",
-        server->public_endpoint[0] != '\0' ? server->public_endpoint : "vpn.example.org:51820",
+        server->public_endpoint[0] != '\0' ? server->public_endpoint : fallback_ep,
         (unsigned)(p->persistent_keepalive > 0U ? p->persistent_keepalive : 25U)
     );
     return (n > 0 && (size_t)n < out_cap) ? (size_t)n : 0U;
@@ -708,7 +716,7 @@ void iceberg_nm_wg_init_default_server(iceberg_nm_wg_tunnel_t *srv, const char *
     snprintf(srv->address_v4, sizeof(srv->address_v4), "10.200.45.1/24");
     snprintf(srv->address_v6, sizeof(srv->address_v6), "fd45:7767::1/64");
     srv->listen_port = 51820U;
-    snprintf(srv->public_endpoint, sizeof(srv->public_endpoint), "vpn.home.example:51820");
+    srv->public_endpoint[0] = '\0'; /* User-supplied public IP or DDNS:port */
     snprintf(srv->dns, sizeof(srv->dns), "1.1.1.1, 9.9.9.9");
     srv->mtu = 1420U;
     snprintf(srv->table, sizeof(srv->table), "auto");

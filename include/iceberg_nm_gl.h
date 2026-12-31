@@ -44,12 +44,33 @@ typedef struct iceberg_nm_gl_ctx {
 
     int32_t viewport_w;
     int32_t viewport_h;
+
+    /* Active UI theme synced each frame so all widgets respect dark/light & accent */
+    bool theme_is_dark;
+    iceberg_nm_color_t theme_canvas;
+    iceberg_nm_color_t theme_surface;
+    iceberg_nm_color_t theme_border;
+    iceberg_nm_color_t theme_text;
+    iceberg_nm_color_t theme_muted;
+    iceberg_nm_color_t theme_accent;
+    iceberg_nm_color_t theme_green;
 } iceberg_nm_gl_ctx_t;
 
 [[nodiscard]] bool iceberg_nm_gl_init(iceberg_nm_gl_ctx_t *gl, const char *font_path, int32_t font_px);
 void iceberg_nm_gl_shutdown(iceberg_nm_gl_ctx_t *gl);
 
 void iceberg_nm_gl_begin(iceberg_nm_gl_ctx_t *gl, int32_t width, int32_t height, iceberg_nm_color_t clear_color);
+void iceberg_nm_gl_set_theme(
+    iceberg_nm_gl_ctx_t *gl,
+    bool is_dark,
+    iceberg_nm_color_t canvas,
+    iceberg_nm_color_t surface,
+    iceberg_nm_color_t border,
+    iceberg_nm_color_t text,
+    iceberg_nm_color_t muted,
+    iceberg_nm_color_t accent,
+    iceberg_nm_color_t green
+);
 
 /* Core SDF & Textured OpenGL primitives */
 void iceberg_nm_gl_draw_rounded_rect(
@@ -67,6 +88,12 @@ void iceberg_nm_gl_draw_text(
     float y,
     float scale,
     iceberg_nm_color_t color,
+    const char *text
+);
+
+[[nodiscard]] float iceberg_nm_gl_measure_text(
+    const iceberg_nm_gl_ctx_t *gl,
+    float scale,
     const char *text
 );
 
@@ -93,6 +120,18 @@ void iceberg_nm_gl_draw_texture(
     float x,
     float y,
     bool *state
+);
+
+[[nodiscard]] bool iceberg_nm_gl_text_input(
+    iceberg_nm_gl_ctx_t *gl,
+    const iceberg_nm_input_state_t *in,
+    iceberg_nm_rect_t r,
+    int32_t field_id,
+    int32_t *focused_field,
+    char *buf,
+    size_t buf_cap,
+    const char *placeholder,
+    bool numeric_only
 );
 
 void iceberg_nm_gl_signal_bars(
