@@ -148,8 +148,9 @@ install: all
 	$(INSTALL) -dm755 "$(DESTDIR)$(SYSCONFDIR)/nftables"
 	$(INSTALL) -dm755 "$(DESTDIR)$(SYSCONFDIR)/sysctl.d"
 	@if [ -z "$(DESTDIR)" ] && [ -f "$(SYSCONFDIR)/tor/torrc" ]; then \
-		if ! grep -Eq '^[[:space:]]*%include[[:space:]]+/etc/tor/torrc\.d' "$(SYSCONFDIR)/tor/torrc"; then \
-			printf '\n# Added by iceberg-nm installer for Fedora 44/45 Tor drop-in configs\n%%include /etc/tor/torrc.d/*.conf\n' >> "$(SYSCONFDIR)/tor/torrc"; \
+		sed -i -E 's|^([[:space:]]*%include[[:space:]]+/etc/tor/torrc\.d)/\*\.conf[[:space:]]*$$|\1/|' "$(SYSCONFDIR)/tor/torrc"; \
+		if ! grep -Eq '^[[:space:]]*%include[[:space:]]+/etc/tor/torrc\.d/?([[:space:]]|$$)' "$(SYSCONFDIR)/tor/torrc"; then \
+			printf '\n# Added by iceberg-nm installer for Fedora 44/45 Tor drop-in configs\n%%include /etc/tor/torrc.d/\n' >> "$(SYSCONFDIR)/tor/torrc"; \
 		fi; \
 	fi
 	@if [ -z "$(DESTDIR)" ] && command -v update-desktop-database >/dev/null 2>&1; then \
@@ -170,7 +171,7 @@ install: all
 	@echo "   WireGuard Peer Conf : $(DESTDIR)$(SYSCONFDIR)/iceberg-nm/wireguard/peers/<peer>.conf (mode 0600)"
 	@echo "   NetworkManager Keys : /etc/NetworkManager/system-connections/<iface>.nmconnection"
 	@echo "   Tor Drop-in Config  : $(DESTDIR)$(SYSCONFDIR)/tor/torrc.d/99-iceberg-nm.conf"
-	@echo "   Tor Main Config     : $(DESTDIR)$(SYSCONFDIR)/tor/torrc (includes /etc/tor/torrc.d/*.conf)"
+	@echo "   Tor Main Config     : $(DESTDIR)$(SYSCONFDIR)/tor/torrc (includes /etc/tor/torrc.d/)"
 	@echo "   nftables NAT / KS   : $(DESTDIR)$(SYSCONFDIR)/nftables/iceberg-nm-wg-tor.nft"
 	@echo "   sysctl Forwarding   : $(DESTDIR)$(SYSCONFDIR)/sysctl.d/99-iceberg-nm-forwarding.conf"
 	@echo ""

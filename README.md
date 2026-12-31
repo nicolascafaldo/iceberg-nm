@@ -51,7 +51,7 @@ If the Wayland GUI is ever unresponsive (or if a kill-switch blocks connectivity
 | WireGuard Server / Client | `/etc/wireguard/<iface>.conf` | Mode `0600`, standard `wg-quick` & `wg` format |
 | WireGuard Peer Exports | `/etc/iceberg-nm/wireguard/peers/<peer>.conf` | Mode `0600`, ready for mobile QR / remote import |
 | NetworkManager Keyfiles | `/etc/NetworkManager/system-connections/<iface>.nmconnection` | Provisioned via `sd-bus` |
-| Tor Drop-in Config | `/etc/tor/torrc.d/99-iceberg-nm.conf` | Included from `/etc/tor/torrc` (`%include /etc/tor/torrc.d/*.conf`) |
+| Tor Drop-in Config | `/etc/tor/torrc.d/99-iceberg-nm.conf` | Included from `/etc/tor/torrc` (`%include /etc/tor/torrc.d/`) |
 | Tor Control Auth Cookie | `/run/tor/control.authcookie` | Read automatically for ControlPort `9051` auth |
 | nftables NAT / Kill-Switch | `/etc/nftables/iceberg-nm-wg-tor.nft` | Isolated `inet iceberg_nm_wg` table |
 | Kernel IP Forwarding | `/etc/sysctl.d/99-iceberg-nm-forwarding.conf` | `net.ipv4.ip_forward = 1`, `net.ipv6.conf.all.forwarding = 1` |

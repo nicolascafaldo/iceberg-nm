@@ -209,9 +209,13 @@ static bool sudo_install_tor_config(const iceberg_nm_tor_ctx_t *tor) {
         "set -e; "
         "install -dm755 /etc/tor/torrc.d; "
         "install -m 0644 \"$1\" /etc/tor/torrc.d/99-iceberg-nm.conf; "
-        "if [ -f /etc/tor/torrc ] && ! grep -Eq '^[[:space:]]*%include[[:space:]]+/etc/tor/torrc\\.d' /etc/tor/torrc; then "
-        "  printf '\\n%%include /etc/tor/torrc.d/*.conf\\n' >> /etc/tor/torrc; "
-        "fi";
+        "if [ -f /etc/tor/torrc ]; then "
+        "  sed -i -E 's|^([[:space:]]*%include[[:space:]]+/etc/tor/torrc\\.d)/\\*\\.conf[[:space:]]*$|\\1/|' /etc/tor/torrc; "
+        "  if ! grep -Eq '^[[:space:]]*%include[[:space:]]+/etc/tor/torrc\\.d/?([[:space:]]|$)' /etc/tor/torrc; then "
+        "    printf '\\n%%include /etc/tor/torrc.d/\\n' >> /etc/tor/torrc; "
+        "  fi; "
+        "fi; "
+        "restorecon -RF /etc/tor/torrc.d /etc/tor/torrc 2>/dev/null || true";
 
     char *argv[] = {"sudo", "-n", "sh", "-c", (char *)install_script, "_", tmp_tor, nullptr};
     bool ok = sudo_run_argv(nullptr, argv);
@@ -258,7 +262,7 @@ static bool execute_privileged_action(
                 srv->active = true;
                 snprintf(ui->status_toast, sizeof(ui->status_toast), "WireGuard server '%s' started with sudo.", srv->iface);
             } else {
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to bring up '%s' (is wireguard-tools installed?).", srv->iface);
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to bring up '%s' (check: sudo wg-quick up %s).", srv->iface, srv->iface);
             }
             break;
         }
@@ -289,7 +293,7 @@ static bool execute_privileged_action(
                 tor->enabled = true;
                 snprintf(ui->status_toast, sizeof(ui->status_toast), "Started tor.service (SOCKS5 127.0.0.1:%u).", (unsigned)tor->socks_port);
             } else {
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to start tor.service (is tor installed?).");
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "tor.service failed to start (run: sudo tor --verify-config).");
             }
             break;
         }

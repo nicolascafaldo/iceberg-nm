@@ -295,8 +295,7 @@ size_t iceberg_nm_tor_format_torrc(
         tor->client_only ? 1 : 0,
         tor->client_use_ipv4 ? 1 : 0,
         tor->client_use_ipv6 ? 1 : 0,
-        tor->safe_logging == ICEBERG_NM_TOR_SAFELOG_SCRUB ? "scrub"
-            : (tor->safe_logging == ICEBERG_NM_TOR_SAFELOG_OFF ? "0" : "1")
+        tor->safe_logging == ICEBERG_NM_TOR_SAFELOG_OFF ? "0" : "1"
     );
     append_fmt(out_buf, out_cap, &pos, line);
 
@@ -400,7 +399,7 @@ static void ensure_torrc_includes_dropin_dir(void) {
     if (!found) {
         FILE *ap = fopen(ICEBERG_NM_FILE_TORRC_MAIN, "a");
         if (ap != nullptr) {
-            fputs("\n# Added by iceberg-nm for Fedora 44/45 drop-in configs\n%include /etc/tor/torrc.d/*.conf\n", ap);
+            fputs("\n# Added by iceberg-nm for Fedora 44/45 drop-in configs\n%include /etc/tor/torrc.d/\n", ap);
             fclose(ap);
         }
     }
