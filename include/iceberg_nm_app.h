@@ -1,0 +1,46 @@
+#ifndef ICEBERG_NM_APP_H
+#define ICEBERG_NM_APP_H
+
+#include "iceberg_nm_gl.h"
+#include "iceberg_nm_nm.h"
+#include "iceberg_nm_theme.h"
+#include "iceberg_nm_wg_tor.h"
+#include "iceberg_nm_wl.h"
+
+constexpr size_t ICEBERG_NM_GRAPH_SAMPLES = 32U;
+
+enum iceberg_nm_tab : uint8_t {
+    ICEBERG_NM_TAB_OVERVIEW = 0,
+    ICEBERG_NM_TAB_WIFI,
+    ICEBERG_NM_TAB_ETHERNET,
+    ICEBERG_NM_TAB_HOTSPOT,
+    ICEBERG_NM_TAB_VPN_TOR,
+    ICEBERG_NM_TAB_DIAGNOSTICS,
+    ICEBERG_NM_TAB_SETTINGS,
+};
+
+typedef struct iceberg_nm_ui_state {
+    enum iceberg_nm_tab active_tab;
+    int32_t selected_wifi_idx; /* -1 = none */
+    bool inspector_open;
+
+    GLuint hotspot_qr_tex;
+    GLuint wg_peer_qr_tex;
+    iceberg_nm_privacy_ctx_t privacy;
+    iceberg_nm_throughput_sample_t prev_sample;
+    float rx_history[ICEBERG_NM_GRAPH_SAMPLES];
+    float tx_history[ICEBERG_NM_GRAPH_SAMPLES];
+} iceberg_nm_ui_state_t;
+
+void iceberg_nm_ui_init(iceberg_nm_ui_state_t *ui, const iceberg_nm_nm_ctx_t *nm);
+void iceberg_nm_ui_sample_telemetry(iceberg_nm_ui_state_t *ui, const iceberg_nm_nm_ctx_t *nm);
+void iceberg_nm_ui_render_frame(
+    iceberg_nm_ui_state_t *ui,
+    iceberg_nm_wl_window_t *win,
+    iceberg_nm_gl_ctx_t *gl,
+    iceberg_nm_nm_ctx_t *nm,
+    iceberg_nm_theme_ctx_t *theme
+);
+void iceberg_nm_ui_shutdown(iceberg_nm_ui_state_t *ui);
+
+#endif /* ICEBERG_NM_APP_H */
