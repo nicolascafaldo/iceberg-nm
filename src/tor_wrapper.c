@@ -200,11 +200,12 @@ size_t iceberg_nm_tor_format_torrc(
     snprintf(
         line,
         sizeof(line),
-        "# Managed by iceberg-nm (Fedora 44/45 · %s)\n"
+        "# Managed by iceberg-nm (Fedora 44/45 - %s)\n"
         "# Emergency disable: sudo rm -f %s && sudo systemctl restart tor\n"
         "SocksPort 127.0.0.1:%u%s%s%s%s%s\n"
         "ControlPort 127.0.0.1:%u\n"
         "CookieAuthentication %d\n"
+        "CookieAuthFile /run/tor/control.authcookie\n"
         "CookieAuthFileGroupReadable %d\n"
         "DataDirectoryGroupReadable 1\n",
         ICEBERG_NM_FILE_TORRC_DROPIN,

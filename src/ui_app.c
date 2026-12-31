@@ -27,9 +27,18 @@ static bool is_valid_iface(const char *s) {
     return true;
 }
 
-static bool sudo_run_argv(const char *password, char *const argv[]) {
+static bool sudo_run_argv_err(const char *password, char *const argv[], char *err_out, size_t err_cap) {
+    if (err_out != nullptr && err_cap > 0U) {
+        err_out[0] = '\0';
+    }
     int pw_pipe[2] = {-1, -1};
+    int err_pipe[2] = {-1, -1};
     if (pipe(pw_pipe) != 0) {
+        return false;
+    }
+    if (pipe(err_pipe) != 0) {
+        close(pw_pipe[0]);
+        close(pw_pipe[1]);
         return false;
     }
 
@@ -37,16 +46,20 @@ static bool sudo_run_argv(const char *password, char *const argv[]) {
     if (pid < 0) {
         close(pw_pipe[0]);
         close(pw_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
         return false;
     }
     if (pid == 0) {
         (void)dup2(pw_pipe[0], STDIN_FILENO);
+        (void)dup2(err_pipe[1], STDERR_FILENO);
         close(pw_pipe[0]);
         close(pw_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) {
             (void)dup2(devnull, STDOUT_FILENO);
-            (void)dup2(devnull, STDERR_FILENO);
             close(devnull);
         }
         execvp("sudo", argv);
@@ -54,6 +67,7 @@ static bool sudo_run_argv(const char *password, char *const argv[]) {
     }
 
     close(pw_pipe[0]);
+    close(err_pipe[1]);
     if (password != nullptr && password[0] != '\0') {
         size_t len = strlen(password);
         ssize_t w1 = write(pw_pipe[1], password, len);
@@ -63,11 +77,40 @@ static bool sudo_run_argv(const char *password, char *const argv[]) {
     }
     close(pw_pipe[1]);
 
+    char raw_err[1024] = {0};
+    size_t total = 0U;
+    while (total + 1U < sizeof(raw_err)) {
+        ssize_t n = read(err_pipe[0], raw_err + total, sizeof(raw_err) - 1U - total);
+        if (n <= 0) {
+            break;
+        }
+        total += (size_t)n;
+    }
+    close(err_pipe[0]);
+
+    if (err_out != nullptr && err_cap > 0U && total > 0U) {
+        /* Keep the last non-empty line for concise UI display */
+        char *last = raw_err;
+        for (char *p = raw_err; *p != '\0'; ++p) {
+            if (*p == '\r' || *p == '\n') {
+                *p = '\0';
+                if (*(p + 1) != '\0' && *(p + 1) != '\r' && *(p + 1) != '\n') {
+                    last = p + 1;
+                }
+            }
+        }
+        snprintf(err_out, err_cap, "%s", last);
+    }
+
     int status = 0;
     while (waitpid(pid, &status, 0) < 0) {
         /* retry if interrupted */
     }
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+static bool sudo_run_argv(const char *password, char *const argv[]) {
+    return sudo_run_argv_err(password, argv, nullptr, 0U);
 }
 
 static bool sudo_has_privileges(void) {
@@ -186,12 +229,9 @@ static bool sudo_install_wg_configs(const iceberg_nm_wg_tunnel_t *srv, const ice
     return ok;
 }
 
-static bool sudo_install_tor_config(const iceberg_nm_tor_ctx_t *tor) {
+static bool sudo_install_tor_config(const iceberg_nm_tor_ctx_t *tor, char *err_out, size_t err_cap) {
     if (tor == nullptr) {
         return false;
-    }
-    if (geteuid() == 0U) {
-        return iceberg_nm_tor_write_system_config(tor);
     }
 
     char torrc_buf[8192] = {0};
@@ -205,6 +245,20 @@ static bool sudo_install_tor_config(const iceberg_nm_tor_ctx_t *tor) {
         return false;
     }
 
+    char dns_port_s[16] = {0};
+    char trans_port_s[16] = {0};
+    char socks_port_s[16] = {0};
+    snprintf(dns_port_s, sizeof(dns_port_s), "%u", (unsigned)(tor->dns_port > 0U ? tor->dns_port : 9053U));
+    snprintf(trans_port_s, sizeof(trans_port_s), "%u", (unsigned)(tor->trans_port > 0U ? tor->trans_port : 9040U));
+    snprintf(socks_port_s, sizeof(socks_port_s), "%u", (unsigned)(tor->socks_port > 0U ? tor->socks_port : 9050U));
+
+    /*
+     * Fedora-specific Tor setup:
+     * 1. Install drop-in into /etc/tor/torrc.d/ and use directory %include (no *.conf glob).
+     * 2. Ensure toranon owns /var/lib/tor and /run/tor (fixes Fedora Bugzilla #2252618).
+     * 3. Allow custom DNSPort/TransPort/SocksPort in SELinux tor_port_t if semanage exists.
+     * 4. Restore SELinux file contexts and verify config with Fedora's defaults-torrc.
+     */
     static const char install_script[] =
         "set -e; "
         "install -dm755 /etc/tor/torrc.d; "
@@ -215,10 +269,25 @@ static bool sudo_install_tor_config(const iceberg_nm_tor_ctx_t *tor) {
         "    printf '\\n%%include /etc/tor/torrc.d/\\n' >> /etc/tor/torrc; "
         "  fi; "
         "fi; "
-        "restorecon -RF /etc/tor/torrc.d /etc/tor/torrc 2>/dev/null || true";
+        "if id -u toranon >/dev/null 2>&1; then "
+        "  install -d -m 0750 -o toranon -g toranon /run/tor /var/lib/tor; "
+        "  chown -R toranon:toranon /var/lib/tor /run/tor 2>/dev/null || true; "
+        "fi; "
+        "if command -v semanage >/dev/null 2>&1; then "
+        "  semanage port -a -t tor_port_t -p udp \"$2\" 2>/dev/null || semanage port -m -t tor_port_t -p udp \"$2\" 2>/dev/null || true; "
+        "  semanage port -a -t tor_port_t -p tcp \"$3\" 2>/dev/null || semanage port -m -t tor_port_t -p tcp \"$3\" 2>/dev/null || true; "
+        "  semanage port -a -t tor_port_t -p tcp \"$4\" 2>/dev/null || semanage port -m -t tor_port_t -p tcp \"$4\" 2>/dev/null || true; "
+        "fi; "
+        "restorecon -RF /etc/tor /var/lib/tor /run/tor 2>/dev/null || true; "
+        "if [ -f /usr/share/tor/defaults-torrc ]; then "
+        "  /usr/bin/tor --runasdaemon 0 --defaults-torrc /usr/share/tor/defaults-torrc -f /etc/tor/torrc --verify-config >&2; "
+        "fi";
 
-    char *argv[] = {"sudo", "-n", "sh", "-c", (char *)install_script, "_", tmp_tor, nullptr};
-    bool ok = sudo_run_argv(nullptr, argv);
+    char *argv[] = {
+        "sudo", "-n", "sh", "-c", (char *)install_script, "_",
+        tmp_tor, dns_port_s, trans_port_s, socks_port_s, nullptr
+    };
+    bool ok = sudo_run_argv_err(nullptr, argv, err_out, err_cap);
     unlink(tmp_tor);
     return ok;
 }
@@ -239,6 +308,7 @@ static bool execute_privileged_action(
 
     iceberg_nm_wg_tunnel_t *srv = &ui->privacy.self_hosted_server;
     iceberg_nm_tor_ctx_t *tor = &ui->privacy.tor;
+    char cmd_err[128] = {0};
 
     switch (ui->sudo_action) {
         case ICEBERG_NM_SUDO_WG_WRITE: {
@@ -258,9 +328,11 @@ static bool execute_privileged_action(
             char wg_path[128] = {0};
             snprintf(wg_path, sizeof(wg_path), "/etc/wireguard/%s.conf", srv->iface);
             char *argv[] = {"sudo", "-n", "wg-quick", "up", wg_path, nullptr};
-            if (sudo_run_argv(nullptr, argv)) {
+            if (sudo_run_argv_err(nullptr, argv, cmd_err, sizeof(cmd_err))) {
                 srv->active = true;
                 snprintf(ui->status_toast, sizeof(ui->status_toast), "WireGuard server '%s' started with sudo.", srv->iface);
+            } else if (cmd_err[0] != '\0') {
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "wg-quick error: %.130s", cmd_err);
             } else {
                 snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to bring up '%s' (check: sudo wg-quick up %s).", srv->iface, srv->iface);
             }
@@ -279,21 +351,32 @@ static bool execute_privileged_action(
             break;
         }
         case ICEBERG_NM_SUDO_TOR_WRITE: {
-            if (sudo_install_tor_config(tor)) {
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "Wrote /etc/tor/torrc.d/99-iceberg-nm.conf.");
+            if (sudo_install_tor_config(tor, cmd_err, sizeof(cmd_err))) {
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Wrote & verified /etc/tor/torrc.d/99-iceberg-nm.conf.");
+            } else if (cmd_err[0] != '\0') {
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Tor config error: %.130s", cmd_err);
             } else {
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to write /etc/tor/torrc.d/99-iceberg-nm.conf.");
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "Failed to write/verify /etc/tor/torrc.d/99-iceberg-nm.conf.");
             }
             break;
         }
         case ICEBERG_NM_SUDO_TOR_START: {
-            (void)sudo_install_tor_config(tor);
-            char *argv[] = {"sudo", "-n", "systemctl", "reload-or-restart", "tor.service", nullptr};
-            if (sudo_run_argv(nullptr, argv)) {
+            if (!sudo_install_tor_config(tor, cmd_err, sizeof(cmd_err))) {
+                if (cmd_err[0] != '\0') {
+                    snprintf(ui->status_toast, sizeof(ui->status_toast), "Tor verify failed: %.130s", cmd_err);
+                } else {
+                    snprintf(ui->status_toast, sizeof(ui->status_toast), "Tor config verification failed (check: sudo tor --verify-config).");
+                }
+                break;
+            }
+            char *argv[] = {"sudo", "-n", "systemctl", "restart", "tor.service", nullptr};
+            if (sudo_run_argv_err(nullptr, argv, cmd_err, sizeof(cmd_err))) {
                 tor->enabled = true;
                 snprintf(ui->status_toast, sizeof(ui->status_toast), "Started tor.service (SOCKS5 127.0.0.1:%u).", (unsigned)tor->socks_port);
+            } else if (cmd_err[0] != '\0') {
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "tor.service error: %.130s", cmd_err);
             } else {
-                snprintf(ui->status_toast, sizeof(ui->status_toast), "tor.service failed to start (run: sudo tor --verify-config).");
+                snprintf(ui->status_toast, sizeof(ui->status_toast), "tor.service failed (run: journalctl -xeu tor.service).");
             }
             break;
         }
