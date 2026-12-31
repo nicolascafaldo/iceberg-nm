@@ -89,17 +89,27 @@ static bool sudo_run_argv_err(const char *password, char *const argv[], char *er
     close(err_pipe[0]);
 
     if (err_out != nullptr && err_cap > 0U && total > 0U) {
-        /* Keep the last non-empty line for concise UI display */
+        /* Prefer the last [warn] line (Tor puts the real reason there) else the last non-empty line */
         char *last = raw_err;
-        for (char *p = raw_err; *p != '\0'; ++p) {
-            if (*p == '\r' || *p == '\n') {
+        char *last_warn = nullptr;
+        char *line_start = raw_err;
+        for (char *p = raw_err; ; ++p) {
+            if (*p == '\r' || *p == '\n' || *p == '\0') {
+                bool end = (*p == '\0');
                 *p = '\0';
-                if (*(p + 1) != '\0' && *(p + 1) != '\r' && *(p + 1) != '\n') {
-                    last = p + 1;
+                if (line_start[0] != '\0') {
+                    last = line_start;
+                    if (strstr(line_start, "[warn]") != nullptr) {
+                        last_warn = line_start;
+                    }
                 }
+                if (end) {
+                    break;
+                }
+                line_start = p + 1;
             }
         }
-        snprintf(err_out, err_cap, "%s", last);
+        snprintf(err_out, err_cap, "%s", last_warn != nullptr ? last_warn : last);
     }
 
     int status = 0;
@@ -261,13 +271,17 @@ static bool sudo_install_tor_config(const iceberg_nm_tor_ctx_t *tor, char *err_o
      */
     static const char install_script[] =
         "set -e; "
-        "install -dm755 /etc/tor/torrc.d; "
+        "install -dm755 /etc/tor /etc/tor/torrc.d; "
         "install -m 0644 \"$1\" /etc/tor/torrc.d/99-iceberg-nm.conf; "
         "if [ -f /etc/tor/torrc ]; then "
+        "  chmod 0644 /etc/tor/torrc || true; "
         "  sed -i -E 's|^([[:space:]]*%include[[:space:]]+/etc/tor/torrc\\.d)/\\*\\.conf[[:space:]]*$|\\1/|' /etc/tor/torrc; "
         "  if ! grep -Eq '^[[:space:]]*%include[[:space:]]+/etc/tor/torrc\\.d/?([[:space:]]|$)' /etc/tor/torrc; then "
         "    printf '\\n%%include /etc/tor/torrc.d/\\n' >> /etc/tor/torrc; "
         "  fi; "
+        "else "
+        "  printf '# Managed by iceberg-nm\\n%%include /etc/tor/torrc.d/\\n' > /etc/tor/torrc; "
+        "  chmod 0644 /etc/tor/torrc; "
         "fi; "
         "if id -u toranon >/dev/null 2>&1; then "
         "  install -d -m 0750 -o toranon -g toranon /run/tor /var/lib/tor; "
@@ -279,8 +293,18 @@ static bool sudo_install_tor_config(const iceberg_nm_tor_ctx_t *tor, char *err_o
         "  semanage port -a -t tor_port_t -p tcp \"$4\" 2>/dev/null || semanage port -m -t tor_port_t -p tcp \"$4\" 2>/dev/null || true; "
         "fi; "
         "restorecon -RF /etc/tor /var/lib/tor /run/tor 2>/dev/null || true; "
+        "VERIFY_CMD='/usr/bin/tor --runasdaemon 0 -f /etc/tor/torrc --verify-config'; "
         "if [ -f /usr/share/tor/defaults-torrc ]; then "
-        "  /usr/bin/tor --runasdaemon 0 --defaults-torrc /usr/share/tor/defaults-torrc -f /etc/tor/torrc --verify-config >&2; "
+        "  VERIFY_CMD='/usr/bin/tor --runasdaemon 0 --defaults-torrc /usr/share/tor/defaults-torrc -f /etc/tor/torrc --verify-config'; "
+        "fi; "
+        "if ! $VERIFY_CMD >/dev/null 2>&1; then "
+        "  if [ -f /etc/tor/torrc ] && [ ! -f /etc/tor/torrc.iceberg-nm.bak ]; then "
+        "    cp -a /etc/tor/torrc /etc/tor/torrc.iceberg-nm.bak; "
+        "  fi; "
+        "  printf '# Previous torrc backed up to /etc/tor/torrc.iceberg-nm.bak\\n%%include /etc/tor/torrc.d/\\n' > /etc/tor/torrc; "
+        "  chmod 0644 /etc/tor/torrc; "
+        "  restorecon -F /etc/tor/torrc 2>/dev/null || true; "
+        "  $VERIFY_CMD >&2; "
         "fi";
 
     char *argv[] = {
